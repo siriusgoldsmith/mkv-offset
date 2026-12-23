@@ -1,0 +1,136 @@
+# mkv-offset
+
+Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video. No modifica archivos ni ejecuta los comandos sugeridos.
+
+```powershell
+cargo build --release
+.\target\release\mkv-offset.exe A.mkv B.mkv
+.\target\release\mkv-offset.exe measure A.mkv 0 B.mkv 0 --at 30 --at 150 --at 270 --window 60 --range 15
+```
+
+En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de A, la ventana y el rango se expresan en segundos. La salida es JSON. Sin opciones, la ventana es de 60 s y la búsqueda de ±10 s (máximo ±300 s).
+
+**Offset = t_A − t_B**, en milisegundos del contenedor. Un valor positivo retrasa B y uno negativo lo adelanta. Por ejemplo, +2500 equivale a `--sync 1:2500` para el TID 1 de B.
+
+### Reglas y reproducción
+
+La regla superior indica el tiempo de A. La franja entre los carriles indica el de B. Cada cuadrícula termina en su propio carril. Al arrastrar B, sus marcas se desplazan con la onda. El cursor muestra ambos tiempos y la línea central es el cabezal. Con un offset de −9433,43 ms, cuando A marca 10 s, B marca 19,43343 s.
+
+Pulsa **Reproducir** o **Espacio** para empezar en el centro. **Pausa** o **Espacio** conservan la posición. El atajo funciona cuando ningún control tiene el foco. Para buscar durante la escucha, arrastra A, usa la rueda o elige **Ir a**. Al ajustar el offset con el ratón, los botones o las flechas, la app espera 150 ms desde el último cambio y vuelve a abrir solo B.
+
+**Repetir tramo** (tecla **R**) reproduce en bucle unos segundos alrededor del centro: 3 s, ajustable de 1 a 10 s al lado del botón. La vista queda quieta y una línea blanca recorre el tramo marcado. El audio ya decodificado se reutiliza en cada vuelta, así que puedes arrastrar B, usar los botones o las flechas y el cambio se oye al momento, sin que A se corte. Si mueves B más de unos 3 s de golpe, B calla un instante mientras se lee la parte nueva y A sigue. Al mover el centro, el tramo lo sigue. Vuelve a pulsar **R**, **Espacio** o **Pausa** para detenerlo. Funciona con las cuatro opciones de **Suena** y con subtítulos en B. El video muestra el fotograma del centro mientras se repite.
+
+En **Suena**, elige **A** o **B** para escuchar una pista en estéreo, **A izq. + B der.** para comparar con auriculares o **Mezcla A+B** para oírlas juntas. **Volumen** afecta a la salida de la app. Una pista ausente o fuera de su intervalo aporta silencio. Se usa la salida estéreo predeterminada del sistema. Si aparece **Cargando…**, ambas pistas esperan a que haya suficiente audio para avanzar juntas.
+
+Durante la reproducción, el video sigue al cabezal: si el decodificador se atrasa, descarta cuadros vencidos y muestra el más reciente, sin reiniciar ffmpeg. Solo vuelve a buscar si el atraso supera 1,5 s durante 3 s. **Mostrar también B** añade el video de B con el offset actual. Al pausar queda el último cuadro mostrado y el decodificador queda listo en esa posición, así que Reproducir continúa al instante. Si mueves la posición en pausa, se reabre allí y su primer cuadro es la vista previa exacta. El hover sobre los carriles sigue usando la captura precisa descrita abajo.
+
+**Deshacer** (Ctrl+Z) y **Rehacer** (Ctrl+Y o Ctrl+Mayús+Z) recorren el historial del offset de B. Cada arrastre, ráfaga de clics o de flechas, auto-alinear o "Ir a" cuenta como un paso. Los atajos funcionan cuando ningún campo tiene el foco; dentro del campo de offset, Ctrl+Z deshace el texto.
+
+### Mediciones recordadas
+
+Al volver a abrir el mismo par de archivos se recuperan el offset, los puntos, las pistas elegidas y con qué se compara. Un aviso junto a **Analizar todo** lo indica: **Descartar** vuelve a 0 y borra lo guardado de ese par, y **Ocultar** solo quita el aviso. Lo recuperado cuenta como un paso del historial, así que Ctrl+Z vuelve a 0 (los puntos fijados se quedan). Si descartas por error, Ctrl+Z devuelve el offset y los puntos.
+
+Los archivos se reconocen por ruta, tamaño y fecha de modificación. Se guardan los 200 pares más recientes en `%LOCALAPPDATA%\mkv-offset\mediciones.json`, nunca junto a las películas. Para olvidarlo todo, borra ese archivo. Si se daña, se aparta como `mediciones.dañado.json` y se empieza uno nuevo.
+
+### Rendimiento del video
+
+Para medir la fluidez con un archivo: `mkv-offset playbench <archivo> <t> <segundos> [--width 500]` imprime latencia del primer cuadro, cuadros mostrados y descartados, re-búsquedas y atraso medio y máximo.
+
+### Subtítulos
+
+B también puede ser un subtítulo: una pista de un MKV (elígela en el selector de B) o un archivo suelto `.srt`, `.ass`, `.ssa`, `.vtt`, `.sup` o `.idx`. Cada línea se ve como un bloque con su texto. Se arrastra, se deshace y se ajusta igual que un audio, y el texto aparece sobre el video de A. Mientras B sea subtítulo solo suena A. Los subtítulos de imagen (PGS, VobSub) muestran únicamente los tiempos.
+
+Al pasar B de audio a subtítulos del mismo archivo se conservan el offset y los puntos: sirve para medir con el audio y comprobar los subtítulos.
+
+**Comparar con**, en la fila de A, elige la referencia de **Auto-alinear**:
+
+- **Un subtítulo de A**, en cualquier idioma. Es lo más preciso y usa la pista completa. Detecta diferencias de velocidad (PAL y afines) y versiones con cortes distintos. Entre pistas de la misma edición el error típico es de 1 ms. Entre ediciones distintas, cada una coloca sus líneas a su manera: lo normal son 10–110 ms, y en un caso real fueron unos 680 ms.
+- **Audio de A (voz)**, cuando A no tiene subtítulos. Busca la voz en una **Ventana** de 600 s alrededor del centro, dentro de un **Rango** de ±60 s. La precisión es de ~±150 ms: afina a oído. Activa **Superponer** para ver los bloques de B sobre el audio de A.
+
+Si la confianza es menor que 20 % el offset no cambia. Las pistas forzadas tienen muy pocas líneas: mide con la completa del mismo archivo y usa el mismo offset.
+
+Los tiempos salen del índice del MKV, sin leer la película entera. Si el archivo no trae ese índice, se extrae la pista con ffmpeg y tarda más.
+
+```powershell
+mkv-offset cues B.mkv s:0
+mkv-offset measure-subs A.mkv s:0 B.srt
+mkv-offset measure-subs A.mkv a:0 B.mkv s:2 --at 3000 --window 600 --range 60
+```
+
+`a:N` y `s:N` cuentan desde 0 los audios y los subtítulos. La salida es JSON.
+
+### Vistas de audio
+
+Elige **Vista** junto a **Ver todo** para cambiar ambos carriles. Pulsa **V** para recorrer las tres vistas cuando ningún control tenga el foco. Las franjas marcan audio pendiente de análisis en todas ellas.
+
+- **Espectrograma** muestra la energía por frecuencia. Úsalo para reconocer música o sonidos sostenidos. Al acercar a menos de 3 s aparece también la onda.
+- **Onda** muestra los picos mínimos y máximos en tono tenue y el nivel eficaz (RMS) en tono intenso. La escala **dB** predeterminada deja ver diálogos bajos. **Lineal** conserva las proporciones de amplitud. Con mucho zoom se unen las muestras individuales.
+- **Transitorios** destaca los inicios de sonido. Para cuadrar un doblaje, busca golpes de percusión, portazos u otros efectos compartidos y compara varios picos separados. Cada carril ajusta su escala al tramo visible, por lo que importa la posición de los picos más que su altura.
+
+En Onda y Transitorios, activa **Superponer** para ver el contorno de la otra pista con el offset aplicado. A aparece en turquesa y B en dorado. Arrastra B para alinear los picos y A para recorrer la película.
+
+### Análisis por tramos
+
+Al abrir un MKV se muestran los primeros 45 s. Ajusta **Análisis inicial** antes de abrir para cambiarlo. El audio aparece en bloques de 10 s. Las franjas indican zonas pendientes. Puedes navegar por toda la duración desde que termina el sondeo.
+
+Con hasta 180 s visibles se analiza automáticamente lo que falta en A y B, teniendo en cuenta el offset. En vistas más amplias, acerca el zoom o pulsa **Analizar vista**. **Analizar todo** recorre el resto en segundo plano. Cada pista indica el intervalo activo y los bloques completados. **Cancelar** detiene el análisis manual y conserva lo ya calculado. Los pedidos de la vista y del autoalineado tienen prioridad.
+
+Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo con archivos grandes en red. Si un archivo no lo permite, el programa usa ffmpeg directamente sobre él, como antes.
+
+**Si mediste con una pista TrueHD en una versión anterior al 23-12-2026, vuelve a medir.** Esas versiones colocaban el TrueHD de películas reales hasta 100 ms corrido, y distinto en cada punto. Las demás pistas no estaban afectadas.
+
+### Cortes en audio
+
+Si dos puntos fijados tienen offsets distintos (40 ms o más) que ninguna velocidad conocida explica, el programa busca en qué minuto cambia. Mide ventanas de 30 s entre esos puntos, partiendo el tramo por la mitad cada vez, y al final compara segundo a segundo. Solo analiza lo necesario, muestra el avance y se puede **Cancelar**. El resultado se ve así:
+
+> El offset cambia: +2000 ms hasta 00:02:30, +5000 ms después. Son versiones con cortes distintos: un solo offset no sirve
+
+- Los puntos puestos a mano junto a un cambio se comprueban con el audio antes de usarlos.
+- Los puntos con confianza menor que 12 % no se cuentan. Es lo normal entre doblajes distintos: para buscar cortes, mide con pistas del mismo idioma.
+- Si el offset cambia de a poco, es una diferencia de velocidad y se muestra como tal.
+- Si A trae una escena que B no tiene, el minuto indicado es el comienzo de esa escena.
+- Si no se puede ubicar con claridad, el aviso termina en "(minuto aproximado)".
+
+**Ir a** recupera el punto y solicita el audio cercano. **Auto-alinear** espera a que haya datos en toda la ventana de búsqueda alrededor del offset actual. Cambiar de archivo o pista descarta el análisis anterior.
+
+En la CLI, `measure` solo carga los bloques necesarios para los tiempos pedidos. Para comparar con la lectura continua añade `--full`. El campo JSON `decode_s` incluye ffprobe, decodificación y cálculo espectral, sin la correlación.
+
+```powershell
+mkv-offset measure A.mkv 0 B.mkv 0 --at 6600
+mkv-offset measure A.mkv 0 B.mkv 0 --at 6600 --full
+```
+
+Usa la rueda para ampliar, arrastra A para navegar y B para ajustar. Las flechas mueven 1 ms, Mayús mueve 10 ms y Ctrl un fotograma. Auto-alinear mide en el centro de la vista. Fija puntos separados para estimar la deriva. Si cambia la velocidad, el modelo es `t_A = r × t_B + d`.
+
+Para subtítulos, usa `mkvmerge --sync TID:d,o/p` con el ID del subtítulo y `r = o/p`. En audio, estirar solo las marcas de tiempo puede producir cortes. Con deriva, el panel ofrece un ejemplo que recodifica el audio elegido de B en FLAC. `atempo=1/r` conserva el tono actual. Después se aplica el inicio de pista corregido (`r × inicio_B + d`, en las mismas unidades) añadiendo silencio si es positivo o recortando si es negativo. El archivo resultante ya incluye el desfase.
+
+En `B4_pal_drift.mkv`, B va más rápido. Con `r = 25025/24000`, el tempo es `24000/25025 ≈ 0.959041`. Así, 100 s pasan a durar 104,271 s antes de adelantar el audio 312,81 ms. Con el inicio de −5 ms informado por ffprobe y el valor medido de d (−312,837 ms), el recorte total es de 318,051 ms.
+
+```powershell
+ffmpeg -i "B4_pal_drift.mkv" -map 0:a:0 -filter:a "atempo=0.9590409590,asetpts=PTS-STARTPTS,atrim=start=0.318051,asetpts=PTS-STARTPTS" -c:a flac "B-ajustado.mka"
+```
+
+Para probar la carga real y el arrastre con los archivos de ejemplo, ejecuta `cargo test --release gui_mkv -- --ignored`.
+
+## Preview de video
+
+Arrastra el borde izquierdo de **Video A** para ajustar el ancho. En pausa, sobre cualquiera de los dos carriles, el puntero elige el tiempo de A. Al salir, vuelve a **Centro A**. Los botones « 1 fot. y 1 fot. » desplazan el centro según la frecuencia de A, independientemente del ajuste manual de fps del audio.
+
+En pausa, debajo de cada imagen se indica el tiempo real del primer fotograma que alcanza el instante pedido y su número aproximado desde cero. **Mostrar también B** usa el offset actual. Con +2500 ms y A en 10 s, B se busca en 7,5 s. Mientras se carga la nueva imagen se conserva la anterior.
+
+Para HDR10 o HLG se recomienda FFmpeg con `zscale` y `tonemap`. Si la conversión a SDR falla, el panel lo indica y muestra la imagen sin convertir.
+
+```powershell
+mkv-offset frame testdata/V_timecode.mkv 61.5 captura.ppm --width 640
+```
+
+Escribe un PPM P6 y devuelve JSON con el tiempo solicitado, el PTS en segundos, el tamaño y los indicadores HDR. El ancho predeterminado es 640 px.
+
+## Versión portable
+
+`mkv-offset.exe` se compila con el runtime de C incluido (`.cargo/config.toml`, `+crt-static`), así que no depende
+de `VCRUNTIME140.dll`. Busca `ffmpeg.exe` y `ffprobe.exe` primero en su misma carpeta y, si no están, en el PATH.
+
+Para armar una carpeta que funcione en cualquier Windows de 64 bits sin instalar nada, junta `mkv-offset.exe`,
+`ffmpeg.exe` y `ffprobe.exe` (más la licencia de ffmpeg) en una carpeta. `dist/` contiene esa carpeta y su zip.
+Solo requiere un driver de video con OpenGL.

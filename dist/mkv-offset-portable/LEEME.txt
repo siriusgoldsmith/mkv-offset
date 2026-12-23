@@ -1,0 +1,26 @@
+mkv-offset (portable)
+
+Copia esta carpeta completa a cualquier Windows 10/11 de 64 bits y abre mkv-offset.exe.
+No necesita instalar nada: usa el ffmpeg.exe y ffprobe.exe de esta misma carpeta
+(si los quitas, los busca en el PATH).
+
+Uso:  mkv-offset.exe "remux.mkv" "otro.mkv"   (o arrastra los archivos a la ventana)
+Medición sin ventana:
+      mkv-offset.exe measure A.mkv 0 B.mkv 0 --at 600 --at 3600 [--window 60] [--range 10]
+
+Subtítulos: B puede ser un subtítulo del MKV (elígelo en el selector de B) o un archivo
+.srt .ass .vtt .sup suelto. Auto-alinear lo compara con un subtítulo de A en cualquier
+idioma o, si A no tiene, con las voces de su audio (precisión de unos 150 ms).
+      mkv-offset.exe measure-subs A.mkv s:0 B.srt
+
+Repetir tramo (tecla R): repite unos segundos alrededor del centro mientras ajustas B.
+Cortes: si fijas puntos con offsets distintos, el programa busca en qué minuto cambian.
+Al abrir de nuevo el mismo par de archivos se recupera la medición. Se guarda en
+%LOCALAPPDATA%\mkv-offset\mediciones.json (bórralo para olvidar todo).
+Si mediste con una pista TrueHD antes del 23-12-2026, vuelve a medir: podía quedar
+hasta 100 ms corrida.
+
+Offset = t_A - t_B en ms. Positivo = retrasar las pistas de B (mkvmerge --sync TID:offset).
+
+ffmpeg/ffprobe: build 9.1 "full" de gyan.dev, licencia GPLv3 (ver FFMPEG-LICENSE.txt).
+Requiere una tarjeta de video con OpenGL (cualquier driver normal; puede fallar en VMs sin aceleración).

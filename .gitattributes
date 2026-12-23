@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Las pruebas dependen de los bytes exactos (codificación y saltos de línea).
+/testdata/S_* -text

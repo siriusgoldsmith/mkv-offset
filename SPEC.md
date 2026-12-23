@@ -1,0 +1,185 @@
+# mkv-offset — especificación v1
+
+Herramienta de escritorio en Rust (Windows principalmente) para **medir el offset** entre las pistas de audio de dos MKV
+(A = referencia, normalmente el remux; B = el otro MKV del que se sacarán audios/subtítulos), cuadrándolos visualmente
+sobre espectrogramas. Solo mide: **no modifica ni remuxea los archivos de entrada**.
+
+Interfaz en español.
+
+## Convención de offset (crítica, usarla en todo el código y la UI)
+
+Para un mismo evento sonoro que ocurre en el tiempo `t_A` de la línea de tiempo del contenedor A y en `t_B` de la de B:
+
+    offset = t_A - t_B        (en ms)
+
+- offset **positivo** = hay que **retrasar** las pistas de B esa cantidad para que calcen con A.
+- Es exactamente el valor `d` de `mkvmerge --sync TID:d` aplicado a pistas de B, y el de `ffmpeg -itsoffset <d/1000> -i B.mkv`.
+- Con deriva (ver abajo) el modelo es `t_A = t_B * r + d`, que corresponde a `mkvmerge --sync TID:d,o/p` con `r = o/p`.
+
+Los tiempos son de **la línea de tiempo del contenedor** (lo que usa mkvmerge), no "desde la primera muestra decodificada".
+
+## Dependencias externas
+
+- `ffprobe` y `ffmpeg` en el PATH (en esta máquina: ffmpeg 9.1 full build). Si faltan, mostrar un error claro en la UI.
+- No usar librerías de decodificación en Rust puro (symphonia, etc.): los remux traen TrueHD, DTS-HD, E-AC3, que no soportan.
+
+Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egui`, `rfd` (diálogo de archivos),
+`serde`/`serde_json`, `rustfft`, `rayon`, `anyhow`. Agregar otros solo si hace falta.
+
+## Módulos
+
+- `probe.rs` — `ffprobe -v error -print_format json -show_format -show_streams <archivo>`. Para cada stream de audio:
+  índice global del stream (= TID de mkvmerge en MKV), índice relativo entre los audios (para `-map 0:a:N`), códec,
+  perfil, canales, layout, sample rate, idioma, título, flag default, `start_time`. Duración del formato.
+  Tests unitarios de parseo con un JSON de ejemplo.
+- `decode.rs` — Audio mono i16 a 8000 Hz. La duración se obtiene de ffprobe (fin de pista DURATION o duración del formato). El índice de bloques parte de start_time. Cada bloque guarda hasta 80 000 muestras y 1000 columnas. Un bloque ausente se distingue del silencio y del exterior de la pista.
+  Para [t0,t1), usar -copyts y -seek_timestamp 1 -ss antes de -i con -noaccurate_seek. Anclar los PTS de tramas de tamaño fijo a la rejilla de muestras del códec descontando initial_padding. En TrueHD el primer cuadro sale en la siguiente sincronización mayor (cada ~128 tramas en disco) con el PTS del primer paquete, así que se descartan 24 cuadros y se cuenta desde ahí. Como una trama (5/6 ms) dura menos que el ms de los PTS, se ajusta con `floor(pts + 0,3)` tramas: los archivos reales traen fracciones fijas de 0 a 0,6. Comprobado contra la decodificación continua en 4 películas y 120 puntos: 0 ms. La fórmula anterior suponía sincronización cada 16 tramas, como en testdata, y fallaba entre −101 y +10 ms. Contar las muestras posteriores con N. Recortar en frecuencia nativa a un segundo entero relativo al inicio, dejar como mínimo un segundo de calentamiento si hay audio y remuestrear. El segundo atrim recorta por número de muestra. La muestra i queda en t0 + i/8000.
+  La referencia --full usa una decodificación continua. La prueba exact_ranges compara 57–83 s y los 26 s que terminan dos segundos antes del fin, con pico en cero dentro de ±100 muestras, RMS relativo inferior al 1 % y error espectral máximo de dos niveles.
+- `spectrogram.rs` — STFT con ventana Hann de 1024, salto de 80 muestras (10 ms), magnitud en dB, mapeada a ~128 bandas
+  con escala de frecuencia logarítmica entre 50 y 4000 Hz, con referencia fija de 230 en la escala logarítmica y guardada como `u8`
+  (columnas × bandas). Se leen 560 muestras extra por lado para cubrir las 512 necesarias sin desfasar el salto de 80. Solo se conservan columnas centrales. Las pirámides de máximos locales se combinan por píxel. Paralelizar con rayon. Se calcula en segundo plano con progreso. Memoria objetivo para 2 h:
+  PCM ~115 MB + espectrograma ~92 MB por pista.
+- `align.rs` — auto-alineación y deriva (sin dependencias de UI; testeable):
+  - `auto_align(a, b, centro_a, ventana, rango_busqueda, offset_actual_s) -> (offset_ms, confianza)`:
+    1. Grueso: envolvente de flujo espectral (o energía) a 100 Hz sacada de los espectrogramas; correlación cruzada
+       normalizada por FFT en `±rango_busqueda` (por defecto ±10 s, configurable hasta ±300 s) sobre una ventana de A
+       (por defecto 60 s) centrada en `centro_a`.
+    2. Fino: correlación cruzada normalizada sobre el PCM de 8 kHz en ±20 ms alrededor del candidato, ventana ~20 s,
+       con interpolación parabólica para precisión sub-muestra.
+    3. Confianza: valor del pico normalizado y razón pico / segundo pico (fuera de un entorno del primero).
+  - `drift_fit(puntos: &[(t_a_s, offset_ms)])`: regresión lineal → `r`, `d`, deriva en ms/hora, residuo máximo.
+    Detectar razones conocidas (25/23.976, 24/23.976, 25/24, 30/29.97 y sus inversas) si `r` está cerca, y proponer
+    `o/p` exactos (23.976 = 24000/1001).
+  - Tests con señales sintéticas: retraso conocido positivo y negativo, con ruido añadido y filtrado distinto; deriva
+    conocida.
+- `ui.rs` / `main.rs` — la app egui.
+
+## Interfaz
+
+- Dos ranuras de archivo (A: referencia, B: a alinear). Cada una: botón "Abrir…", soporte de arrastrar y soltar el
+  archivo sobre la ventana/ranura, y combo de pistas de audio con texto tipo
+  `TID 1 · eng · truehd 7.1 48 kHz · "Título" (default)`. Cambiar de pista vuelve a decodificar.
+  También aceptar argumentos: `mkv-offset A.mkv B.mkv`.
+- Vista inicial configurable de 45 s. Con hasta 180 s visibles se solicitan los bloques pendientes de A y de B en t_A − offset. Ir a vuelve a una vista corta. Para vistas mayores se ofrece Analizar vista o Analizar todo. Las franjas identifican audio pendiente.
+- Una decodificación de análisis simultánea por ruta. En cada cuadro se recalculan las prioridades en orden de autoalineado, vista actual, vista solicitada y barrido completo cancelable. Mostrar el intervalo activo y avance por pista. Cambiar archivo o pista cancela el proceso anterior.
+- Antes de alinear, pedir la ventana de A y la de B centrada según el desfase, ampliada por el rango, las relaciones de velocidad, interpolación y margen fino. Si faltan bloques, devolver error antes de correlacionar.
+- Área principal: **dos carriles de audio apilados** (A arriba, B abajo) con reglas independientes hh:mm:ss.mmm encima de cada carril. B se dibuja desplazado por el offset actual (el evento de B en `t_B` aparece en
+  `t_B + offset`).
+  - Rueda del mouse: zoom centrado en el cursor (desde la película entera hasta ~0.5 s visibles).
+  - Arrastrar sobre A (o con botón derecho/medio en cualquier lado): desplazar la vista.
+  - **Arrastrar sobre B con botón izquierdo: cambia el offset.**
+  - Línea de cursor vertical que cruza ambos carriles mostrando ambos tiempos.
+  - Con zoom alto (menos de ~3 s visibles) superponer la forma de onda (envolvente min/max) sobre cada espectrograma
+    para precisión de milisegundos.
+  - Textura generada solo para el rango visible al ancho en píxeles del área (máximo de las columnas que caen en cada
+    píxel); regenerar solo cuando cambien vista, offset o datos. Mapa de color tipo magma/inferno.
+- Controles de offset: campo numérico en ms editable, botones ±1 ms, ±10 ms, ±100 ms y ±1 fotograma (fps seleccionable:
+  23.976, 24, 25, 29.97), teclas ←/→ (1 ms), Shift (10 ms), Ctrl (1 fotograma). Botón "0".
+- **Auto-alinear**: usa el centro de la vista como `centro_a`; parámetros ventana y rango de búsqueda. Corre en un
+  hilo, muestra resultado y confianza, y aplica el offset (deshacible con Deshacer o Ctrl+Z; ver el historial del offset).
+- **Puntos de medición**: botón "Fijar punto" guarda (tiempo A del centro de la vista, offset actual, confianza si
+  vino del auto). Tabla con borrar y "ir a". Con ≥2 puntos mostrar `drift_fit`: si la deriva es despreciable
+  (residuos < 5 ms y |r−1| < 1e-5) decir "offset constante"; si no, advertir que un offset fijo no basta y mostrar el
+  modelo.
+- **Resultado** (panel con botones "Copiar"):
+  - `Offset: +1234 ms (retrasar B)` / `-800 ms (adelantar B)`.
+  - `mkvmerge … --sync <TID_B>:<d> B.mkv` (y con deriva `--sync <TID_B>:<d>,<o>/<p>`), donde TID_B es el de la pista de
+    B elegida; nota de que el mismo valor sirve para cualquier pista de B (audios y subtítulos).
+  - `ffmpeg -itsoffset <d en s> -i B.mkv`.
+
+### Vistas de los carriles
+
+El selector **Vista** y la tecla **V** sin foco cambian ambos carriles en orden Espectrograma, Onda y Transitorios. Todos conservan las franjas de análisis pendiente y las mismas interacciones. Espectrograma es la vista inicial y mantiene la paleta magma y la onda para ventanas menores de 3 s.
+
+- Onda usa extremos tenues y RMS intenso por píxel. Solo aquí se elige entre dB (inicial, simétrico desde −60 dBFS en el centro hasta 0 dBFS en los bordes) y Lineal. Con hasta cuatro muestras por píxel se conectan las muestras.
+- Transitorios suma los incrementos positivos de las 128 bandas u8 entre columnas consecutivas de 10 ms. Sin vecino anterior, la primera columna vale cero. Al completarse la pareja se actualiza el borde. Se dibujan barras con el máximo por píxel dividido por el máximo visible analizado del carril, con denominador mínimo de 512.
+- En ambas vistas nuevas, **Superponer** añade el contorno semitransparente del otro carril. A usa ACCENT y B usa GOLD. En el tiempo T de A se consulta B en T − offset_ms/1000.
+- El hilo de análisis resume cada grupo de 80 muestras y construye una pirámide ×4 de mínimos, máximos, sumas de cuadrados y máximos de flujo. El RMS se calcula al final con el número real de muestras. Los extremos parciales se consultan en PCM.
+- Cada carril guarda textura y contorno por inicio local, duración visible, ancho físico y opciones de vista. Un tramo recibido invalida ambos recursos de su pista. La composición posterior usa el contorno actualizado del vecino sin regenerar la textura base del otro carril.
+
+## Modo sin interfaz (para pruebas automáticas)
+
+`mkv-offset measure <A.mkv> <pistaA> <B.mkv> <pistaB> --at <s> [--at <s> ...] [--window 60] [--range 10] [--full]`
+
+`pistaA`/`pistaB` = índice relativo de audio (0, 1, …). Agrupa los bloques contiguos requeridos por los puntos. --full procesa ambas pistas enteras. decode_s mide la carga, incluidos sondeo y espectrograma, antes de correlacionar. Ejecuta `auto_align` en cada `--at`
+(tiempo de A, segundos), y luego `drift_fit` si hay ≥2. Imprime JSON en stdout:
+`{"decode_s":..,"points":[{"at_s":..,"offset_ms":..,"confidence":..}],"drift":{"r":..,"d_ms":..,"ms_per_hour":..,"suggested_ratio":"25/23.976"|null}|null}`.
+Debe compartir exactamente el mismo código de `probe`/`decode`/`spectrogram`/`align` que la GUI.
+
+## Reproducción y reglas
+
+- Dibujar marcas en múltiplos enteros del intervalo elegido según zoom y ancho (milisegundos, segundos, minutos u horas). Cada cuadrícula queda limitada al carril correspondiente. La regla B toma como origen izquierdo el de A menos offset_ms/1000. El cabezal común permanece centrado.
+- Reproducir/Pausa y Espacio sin foco alternan desde el centro. Suena ofrece A, B, A izq. + B der. y Mezcla A+B. En comparación lateral promediar los canales de cada pista. En mezcla promediar las dos pistas por canal antes de aplicar el volumen.
+- CPAL usa la salida predeterminada. Cada pista tiene un lector ffmpeg estéreo float32 a la tasa del dispositivo. Compartir con load_range la búsqueda absoluta, la reconstrucción del origen de trama y el recorte por muestra. A empieza en t y B en t − offset_ms/1000. Rellenar con silencio fuera de cada pista.
+- Esperar 250 ms de audio por pista al arrancar o tras agotar un búfer. Mostrar Cargando… y emitir silencio sin consumir contenido si falta una pista pendiente. El reloj cuenta tramas entregadas al dispositivo descontando la latencia informada por CPAL y los intervalos de espera.
+- Navegar reinicia ambos lectores. Un cambio de offset suspende el consumo conjunto y reinicia solo B tras 150 ms de estabilidad desde la próxima muestra pendiente de A. Pausar, cerrar o cambiar de archivo o pista destruye los procesos. La reproducción no reserva rutas de análisis. Sus procesos usan prioridad normal.
+- Video de reproducción: ffmpeg continuo con `-threads 0 -skip_loop_filter all -filter_threads 0`, escala `fast_bilinear` al ancho del panel y tonemapping HDR de video.rs. Se muestra el mayor pts ≤ reloj y se descartan los vencidos. `Presentation` busca de nuevo solo si el decodificador está sin cuadros pendientes, con atraso > 1,5 s sostenido 3 s y como mucho una vez cada 5 s. En pausa se conserva el último cuadro y el proceso. Sin hover, un decodificador cebado en el centro (debounce 120 ms) da la vista previa exacta, y Reproducir lo reutiliza si la posición no cambió. Medido con HEVC 4K Main10 a 47,95 fps en un Ryzen 9 5900HX: 0 re-búsquedas y 16–30 ms de atraso medio en 10 s, incluso con los dos audios decodificando (`playbench`).
+- Video continuo de A y opcionalmente B al ancho del panel, con el mismo tratamiento HDR que la captura. Emparejar RGBA con PTS originales y mostrar el último cuadro disponible que no exceda el reloj local. Descartar cuadros vencidos y volver a buscar si el decodificador pierde terreno. En pausa volver a la captura exacta.
+- Pruebas ignoradas a 48 kHz sobre 147,5–152,5 s de A y el intervalo desplazado de B. Tolerancias de 48 muestras entre pistas y una muestra a 8 kHz frente a load_range. Para B4 medir localmente en 150 s y compensar la velocidad PAL solo en la correlación larga. Verificar PTS crecientes de V_timecode desde 61,5 s por al menos dos segundos.
+
+## Lectura rápida del audio
+
+- `lean.rs`: abre el MKV, elige con Cues el clúster anterior al punto de búsqueda y manda a ffmpeg por stdin un Matroska mínimo: cabecera, Info, el TrackEntry y los bloques de esa pista, copiados tal cual (lacing y ContentEncoding incluidos). El video se salta sin leerlo.
+- 8 clústeres a la vez con lecturas de 32 KB. En serie, saltar cada fotograma costaría una espera de red y no ganaría nada.
+- La usan el análisis, la comparación con la voz y la reproducción (con el bucle). Mismos filtros y mismas muestras que `aligned` sobre el archivo. En AC-3 y E-AC-3 se descarta el primer cuadro, que ffmpeg recorta al abrir un flujo.
+- Vuelta al método anterior, sin aviso: sin Cues, estructura inesperada, códec fuera de AC-3, E-AC-3, DTS, TrueHD, AAC y FLAC, audio que empieza tarde o menos muestras de las pedidas. En reproducción, el relevo sigue desde la primera muestra que falta.
+- Medido con tramos de 10 s en NVMe (mediana de 7, método anterior → rápido): TrueHD 290 → 202 ms y 123 → 23 MB; AC-3 173 → 112 ms y 126 → 24 MB; E-AC-3 125 → 98 ms y 50 → 24 MB. Con red simulada a 110 MB/s, frente a leer el tramo seguido: a 0,5 ms por lectura, TrueHD 1738 → 288 ms y E-AC-3 770 → 246 ms; a 2 ms, 1859 → 493 y 878 → 380 ms. Sin medir en una red real ni en discos mecánicos.
+- `mkv-offset leanbench <mkv> <pista> <segundos> actual,32:8:0 <t>…` repite la medición; `comparar` en lugar de los modos compara muestra a muestra con el método anterior.
+
+## Repetir un tramo
+
+- R sin foco o el botón. `Loop` = centro, duración (1–10 s, inicial 3) y shift. Se envía en cada cuadro a `Backend::repeat`.
+- `Tape`: audio estéreo decodificado del tramo más 4 s por lado, a la tasa del dispositivo, uno por pista. Los índices cuentan desde el cero de cada archivo. Se pide otro cuando queda menos de 1 s de margen, y el viejo sigue sonando hasta que llega. Una lectura que ya no cubre el tramo actual se descarta. Si la pista de B aparece durante el bucle, se lee.
+- Mover B solo cambia de dónde lee B: no toca A ni la fase. Fundido de 5 ms al mover y en la costura.
+- Solo hay espera conjunta al empezar o al mover el centro o la duración fuera de lo decodificado. Si falta B, B calla.
+- El centro no cambia durante el bucle. El cabezal es `Transport::looping`, con la latencia del dispositivo descontada. El video queda en el fotograma del centro.
+
+## Mediciones guardadas
+
+- `memory.rs`: `%LOCALAPPDATA%\mkv-offset\mediciones.json`, `{"version":1,"pares":[…]}`, del más reciente al más antiguo, máximo 200. Clave: ruta absoluta en minúsculas, tamaño y fecha en ms de ambos archivos.
+- Un hilo lee y escribe en orden. Escritura en un temporal de la misma carpeta, `sync_all` y renombrado. Leer, cambiar y escribir va dentro de un bloqueo (`mediciones.lock`), para que dos ventanas no se pisen. Si el archivo existe pero no se puede leer, no se escribe. JSON dañado: se aparta. Entrada ilegible: se salta.
+- `recall.rs`: consulta una vez por par abierto, no al cambiar de pista. No pisa una medición ya empezada. Guarda cuando el offset se asienta, antes de abrir otro archivo y al cerrar, aunque la consulta no haya respondido. Deshacer un Descartar devuelve también los puntos; los demás pasos del historial son solo del offset. Offset 0 sin puntos no se guarda y, si había algo recuperado, lo borra.
+- Lo recuperado no inicia una búsqueda de cortes por su cuenta: muestra el aviso guardado o un botón.
+
+## Cortes en audio
+
+- `cuts.rs`, sin dependencias de UI. Hay sospecha si dos puntos vecinos fiables difieren ≥ 40 ms y `drift_fit` no da una razón conocida con residuo < 20 ms.
+- Confianza mínima 0,12. Medido con películas reales: mismo idioma ≥ 0,59; películas distintas ≤ 0,013; doblajes distintos 0,004–0,28.
+- Bisección con `auto_align` (ventana 30 s, rango = media diferencia + 2 s) hasta 20 s. Un offset intermedio divide la búsqueda (varios cortes), salvo que dos medidas caigan sobre la recta: entonces es velocidad.
+- Una ventana que pisa el corte acierta el lado, pero su offset sale unos ms corrido con menos confianza: se conserva el anterior.
+- Ubicación final: correlación de 1 s cada 0,25 s con ambos offsets, y el punto que mejor separa uno del otro. Si nada calza en el hueco, su comienzo. Si la separación no es clara: con más de 20 s de duda no se afirma un corte; con menos, se da la mitad y el aviso dice "minuto aproximado".
+- Solo se comprueban los puntos manuales vecinos de un cambio.
+- `breaks.rs`: decide cuándo buscar, reserva cada archivo tramo a tramo como la vista y entrega los bloques leídos a los carriles.
+
+## Subtítulos
+
+- `mkv.rs`: lee solo cabecera, Tracks, Cues y los bloques de la pista. Si falta el índice o algo no cuadra, `subs.rs` copia la pista con ffmpeg a un temporal y lo lee igual.
+- `subs.rs`: parsers externos (UTF-8, UTF-16, Windows-1252), `align` (subtítulo contra subtítulo, con cortes) y `align_speech` (contra la voz: canal central si existe, energía 250–3800 Hz a 50 Hz).
+- `captions.rs`: selector, carril, texto sobre el video, medición y comandos. `Measure::r` es siempre una razón conocida.
+- Confianza < 20 %: no se aplica. < 35 %: se aplica con aviso.
+- Medido con 9 películas reales: pares correctos ≥ 0,28; películas distintas ≤ 0,11.
+- Los cortes solo se buscan con velocidad igual (r = 1).
+
+## Preview de video
+
+- El panel derecho redimensionable **Video A** comienza en 420 px. En pausa, T es el tiempo del puntero sobre cualquiera de los carriles o, fuera de ellos, Centro A. Los botones « 1 fot. y 1 fot. » desplazan el centro en ±1/r_frame_rate de A. La casilla **Mostrar también B** solo se habilita con video en B y pide T − offset_ms/1000.
+- `probe.rs` selecciona el primer video sin disposición attached_pic y guarda índice global y relativo de video, códec, dimensiones, SAR, r_frame_rate racional, transferencia e inicio. El panel informa de la ausencia de video y de errores sin interrumpir el audio.
+- `video::grab(path, video, t, width)` entrega RGBA, dimensiones, PTS real del primer fotograma con PTS ≥ t en el contenedor y flags HDR y tonemapped. Usar búsqueda rápida antes de la entrada con marcas absolutas, un único fotograma y límite de 10 s. Corregir SAR y redondear el alto a un número par. Para PQ o HLG, escalar antes de convertir a SDR BT.709 con zscale y Hable. Si falla, reintentar sin conversión y advertirlo.
+- Mostrar hh:mm:ss.mmm del fotograma y número aproximado desde cero. Esperar 120 ms de estabilidad antes de extraer en segundo plano. Mantener una extracción por archivo, descartar respuestas obsoletas y conservar la imagen anterior con indicador. Caché LRU de 48 fotogramas por archivo y actualización de textura solo al recibir una imagen nueva.
+- `mkv-offset frame archivo t_segundos salida.ppm [--width 640]` comparte grab y entrega PPM P6 y JSON con t, pts, w, h, hdr y tonemapped. Verificar con pruebas ignoradas sobre V_timecode a 0, 10, 61.5 y 119 s y sobre V_hdr10 con conversión efectiva.
+
+## No incluido en v1
+
+Escritura/remux de archivos.
+
+## testdata/ (ya generado; no modificar)
+
+Ver `testdata/README.md` para la lista de archivos y los offsets esperados. La tolerancia aceptable es ±2 ms.
+
+## Criterios de terminado
+
+- `cargo build --release` sin errores ni warnings; `cargo clippy` limpio; `cargo test` pasa.
+- `mkv-offset measure` sobre cada caso de `testdata/README.md` da el offset esperado dentro de ±2 ms (y la deriva
+  esperada en el caso de deriva).
+- La GUI abre, carga los dos archivos, muestra los espectrogramas y permite arrastrar B.
+- Un `README.md` corto en español: requisitos, uso, convención de signo.
