@@ -8,6 +8,7 @@ mod playback;
 mod probe;
 mod spectrogram;
 mod subs;
+mod survey;
 mod ui;
 mod video;
 use anyhow::{Context, Result, ensure};
@@ -50,6 +51,9 @@ fn main() -> Result<()> {
         Some("cues" | "measure-subs")
     ) {
         return subs_cli(&args);
+    }
+    if args.first().is_some_and(|s| s == "measure-all") {
+        return survey::cli(&args);
     }
     if args.first().is_some_and(|s| s == "leanbench") {
         return lean::bench::bench(&args[1..]);
