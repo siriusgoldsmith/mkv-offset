@@ -79,6 +79,27 @@ Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo
 
 **Si mediste con una pista TrueHD en una versión anterior al 23-12-2026, vuelve a medir.** Esas versiones colocaban el TrueHD de películas reales hasta 100 ms corrido, y distinto en cada punto. Las demás pistas no estaban afectadas.
 
+### Medir toda la película
+
+**Medir toda la película** mide 10 puntos repartidos entre el 5 y el 88 % del tramo común y da un solo veredicto. No hace falta fijar puntos ni saber el offset aproximado: encuentra diferencias de hasta 5 minutos.
+
+- **Offset fijo.** Se aplica solo. «10 de 10 puntos coinciden» indica cuántos lo confirman.
+- **Velocidad distinta.** Un solo offset no sirve: usa el modelo y los comandos que aparecen debajo.
+- **El offset cambia.** Son versiones con cortes distintos: indica el offset de cada parte y el minuto del cambio.
+- **No se pudo medir.** Explica por qué y qué probar. Es lo normal entre películas distintas, aunque compartan el comienzo, y a veces entre doblajes.
+
+Si coinciden menos de 5 puntos o la mitad o menos, o no coincide un extremo de la película, el resultado empieza con «Parece» o avisa «Solo 4 de 10 puntos coinciden»: compruébalo a oído. En un video de menos de dos minutos y medio siempre avisa. Un corte dentro del último 12 % puede pasar inadvertido.
+
+Los puntos medidos reemplazan a los que hubiera. **Ctrl+Z** devuelve de una vez el offset y los puntos anteriores, también los que fijaste a mano. Si no se pudo medir, o si pulsas **Cancelar**, todo queda como estaba. Puedes seguir navegando y escuchando: lo que miras se lee primero. Cambiar de archivo o de pista detiene la medición.
+
+El botón no aparece con un subtítulo en B: ahí **Auto-alinear** contra un subtítulo de A ya usa la pista completa. Contra la voz de A no se ofrece, porque su error (~±150 ms) no permite distinguir un corte pequeño.
+
+```powershell
+mkv-offset measure-all A.mkv 0 B.mkv 0
+```
+
+La salida es JSON: `verdict` (`fixed`, `speed`, `cuts` o `unclear`), `sure`, `text`, `offset_ms`, `speed`, `cuts`, `agree`, `planned` y `points`.
+
 ### Cortes en audio
 
 Si dos puntos fijados tienen offsets distintos (40 ms o más) que ninguna velocidad conocida explica, el programa busca en qué minuto cambia. Mide ventanas de 30 s entre esos puntos, partiendo el tramo por la mitad cada vez, y al final compara segundo a segundo. Solo analiza lo necesario, muestra el avance y se puede **Cancelar**. El resultado se ve así:

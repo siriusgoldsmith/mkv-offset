@@ -16,6 +16,17 @@ enum Verdict {
     Drift,
     Unclear(String),
 }
+impl From<Outcome> for Verdict {
+    fn from(o: Outcome) -> Self {
+        match o {
+            Outcome::Cuts(s, rough) => {
+                Self::Cuts(cuts::notice(&s) + if rough { " (minuto aproximado)" } else { "" })
+            }
+            Outcome::Drift => Self::Drift,
+            Outcome::Unclear(s) => Self::Unclear(s),
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Cuts {
     // Puntos a los que corresponde lo demás. Si cambian, se vuelve a decidir.
@@ -37,6 +48,28 @@ impl Cuts {
     }
     pub fn stop(&mut self) {
         self.job = None;
+    }
+    // Detiene la búsqueda en curso. Devuelve si la había, para retomarla después.
+    pub fn pause(&mut self) -> bool {
+        let busy = self.job.take().is_some();
+        self.paused |= busy;
+        busy
+    }
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+    #[cfg(test)]
+    pub fn waiting(&self) -> bool {
+        self.job.is_none() && self.verdict.is_none() && !self.paused
+    }
+    // Ya se midió toda la película: no hay nada más que buscar.
+    pub fn settle(&mut self, points: &[Point], outcome: Outcome) {
+        *self = Self {
+            points: points.to_vec(),
+            verdict: Some(outcome.into()),
+            paused: true,
+            ..Default::default()
+        };
     }
     // Lo recuperado no lanza una búsqueda por su cuenta al abrir los archivos.
     pub fn recover(&mut self, points: &[Point], text: Option<String>) {
@@ -67,15 +100,7 @@ impl App {
                         }
                         continue;
                     }
-                    Ok(Ok(Found::Done(o))) => {
-                        self.cuts.verdict = Some(match o {
-                            Outcome::Cuts(s, rough) => Verdict::Cuts(
-                                cuts::notice(&s) + if rough { " (minuto aproximado)" } else { "" },
-                            ),
-                            Outcome::Drift => Verdict::Drift,
-                            Outcome::Unclear(s) => Verdict::Unclear(s),
-                        })
-                    }
+                    Ok(Ok(Found::Done(o))) => self.cuts.verdict = Some(o.into()),
                     Ok(Err(e)) => {
                         self.cuts.verdict = Some(Verdict::Unclear(format!(
                             "No se pudo buscar el corte: {e:#}"
@@ -90,6 +115,7 @@ impl App {
         if !self.cuts.busy()
             && self.cuts.verdict.is_none()
             && !self.cuts.paused
+            && !self.sweep.busy()
             && !self.sub_mode()
             && self.ready()
             && self.pending.is_none()
@@ -180,7 +206,10 @@ impl App {
         let again = ui
             .horizontal(|ui| {
                 ui.colored_label(GOLD, text);
-                !self.sub_mode() && self.ready() && ui.button("Buscar el corte").clicked()
+                !self.sub_mode()
+                    && self.ready()
+                    && !self.sweep.busy()
+                    && ui.button("Buscar el corte").clicked()
             })
             .inner;
         if again {

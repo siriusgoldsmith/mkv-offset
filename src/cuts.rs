@@ -203,7 +203,8 @@ impl<'a> Finder<'a> {
         out: &mut Vec<Change>,
     ) -> Found {
         let ends = (lo.0, hi.0);
-        while hi.0 - lo.0 > FINE {
+        let long = (hi.1 - lo.1) / 1000. > WINDOW && self.outside(&mut lo, &mut hi)?;
+        while !long && hi.0 - lo.0 > FINE {
             let range = (hi.1 - lo.1).abs() / 2000. + 2.;
             if range > 300. || depth > 8 {
                 return Ok(Err(Stop::Unclear((lo.0 + hi.0) / 2.)));
@@ -262,13 +263,15 @@ impl<'a> Finder<'a> {
         if (hi.1 - lo.1).abs() < JUMP * 0.75 {
             return Ok(Err(Stop::Drift));
         }
+        let skip = if long { (hi.1 - lo.1) / 1000. } else { 0. };
+        hi.0 -= skip;
         // La ventana ve a media distancia, así que el corte puede estar algo afuera.
         let area = (
             (lo.0 - WINDOW / 2.).max(ends.0),
-            (hi.0 + WINDOW / 2.).min(ends.1),
+            (hi.0 + WINDOW / 2.).min(ends.1 - skip),
         );
         let middle = (lo.0 + hi.0) / 2.;
-        let t = match self.locate(area, lo.1, hi.1)? {
+        let t = match self.locate(area, lo.1, hi.1, skip)? {
             Some(t) => t,
             None if hi.0 - lo.0 > FINE => return Ok(Err(Stop::Unclear(middle))),
             None => {
@@ -279,12 +282,46 @@ impl<'a> Finder<'a> {
         out.push((t, lo.1, hi.1, lo.2.min(hi.2)));
         Ok(Ok(()))
     }
+    // A trae una escena larga que B no tiene. Dentro de ella nada coincide, así que se acota
+    // por fuera, en el tiempo de B. false: hay algo más que esa escena, o no está claro.
+    fn outside(&mut self, lo: &mut (f64, f64, f64), hi: &mut (f64, f64, f64)) -> Result<bool> {
+        let extra = (hi.1 - lo.1) / 1000.;
+        // Sin esa escena queda lo que avanza B entre los dos puntos: nunca hacia atrás.
+        if hi.0 - lo.0 <= extra {
+            return Ok(false);
+        }
+        self.total += steps(hi.0 - lo.0 - extra);
+        'search: while hi.0 - lo.0 - extra > FINE {
+            for k in [0.5, 0.38, 0.62, 0.25, 0.75] {
+                let t = lo.0 + (hi.0 - lo.0 - extra) * k;
+                for (t, side) in [(t, &mut *lo), (t + extra, &mut *hi)] {
+                    if self
+                        .measure(t, 2., side.1)?
+                        .is_some_and(|m| (m.0 - side.1).abs() < NEAR)
+                    {
+                        side.0 = t;
+                        continue 'search;
+                    }
+                }
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
     // Con los dos offsets sabidos, el corte es donde deja de calzar uno y empieza el otro.
-    fn locate(&mut self, (lo, hi): (f64, f64), before: f64, after: f64) -> Result<Option<f64>> {
+    // `skip`: lo que dura la escena de más, para comparar justo antes y justo después de ella.
+    fn locate(
+        &mut self,
+        (lo, hi): (f64, f64),
+        before: f64,
+        after: f64,
+        skip: f64,
+    ) -> Result<Option<f64>> {
         self.tick()?;
         const HOP: f64 = 0.25;
-        (self.load)(0, &mut self.audio[0], (lo - 1., hi + 1.))?;
-        for d in [before, after] {
+        for (d, skip) in [(before, 0.), (after, skip)] {
+            let (lo, hi) = (lo + skip, hi + skip);
+            (self.load)(0, &mut self.audio[0], (lo - 1., hi + 1.))?;
             let s = d / 1000.;
             (self.load)(1, &mut self.audio[1], (lo - s - 1., hi - s + 1.))?;
         }
@@ -292,7 +329,7 @@ impl<'a> Finder<'a> {
         let score: Vec<[f64; 2]> = (0..n)
             .map(|i| {
                 let t = lo + (i as f64 + 0.5) * HOP;
-                [before, after].map(|d| self.likeness(t, d / 1000.))
+                [(before, 0.), (after, skip)].map(|(d, skip)| self.likeness(t + skip, d / 1000.))
             })
             .collect();
         let mut sum = 0.;
@@ -336,7 +373,7 @@ impl<'a> Finder<'a> {
             / (e * f).sqrt()
     }
 }
-fn clock(t: f64) -> String {
+pub fn clock(t: f64) -> String {
     let s = t.max(0.).round() as u64;
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
@@ -441,6 +478,22 @@ mod tests {
             notice(&s)
                 .contains("+2000 ms hasta 00:03:20, +5000 ms hasta 00:06:41, +4000 ms después")
         );
+    }
+    #[test]
+    fn long_scene_missing_in_b() {
+        let a = noise(900, 42);
+        let b = [cut(&a, 0., 400.), cut(&a, 580., 900.)].concat();
+        let (a, b) = (audio(a), audio(b));
+        let good = Some(0.9);
+        let (out, calls) = search(&a, &b, &[(100., 0., good), (850., 180_000., good)]);
+        let Outcome::Cuts(s, false) = out else {
+            panic!("{out:?}")
+        };
+        println!("{s:?} {calls}");
+        assert!(s.len() == 2 && (s[0].to - 400.).abs() <= 1.);
+        // Al revés: B trae la escena de más.
+        let (out, _) = search(&b, &a, &[(100., 0., good), (650., -180_000., good)]);
+        assert!(matches!(out, Outcome::Cuts(s, _) if s.len() == 2 && (s[0].to - 400.).abs() <= 1.));
     }
     #[test]
     fn unknown_drift_is_not_a_cut() {

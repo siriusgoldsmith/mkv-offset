@@ -2,7 +2,7 @@
 //! Sin interfaz: la usan la ventana (`sweep.rs`) y `mkv-offset measure-all`.
 use crate::{
     align::{Fit, auto_align, drift_fit, needed},
-    cuts::{self, Finder, LOW, Outcome},
+    cuts::{self, Finder, LOW, Outcome, clock},
     decode::{Audio, Progress},
     probe::{Track, probe},
     subs::{RATIOS, Segment},
@@ -23,6 +23,8 @@ type Point = (f64, f64, Option<f64>);
 pub const COUNT: usize = 10;
 /// Con menos puntos fiables no se afirma nada.
 pub const FEW: usize = 3;
+/// Con menos coincidencias no se da nada por seguro, aunque la película sea corta.
+const ENOUGH: usize = 5;
 const WINDOW: f64 = 30.;
 /// Menos de un fotograma no es un cambio, igual que en `cuts.rs`.
 const FRAME: f64 = 40.;
@@ -31,8 +33,8 @@ const NEAR: f64 = FRAME / 2.;
 const SPEED: f64 = 0.045;
 /// El segundo punto, cerca del primero, distingue las velocidades conocidas.
 const PILOT: f64 = 60.;
-/// Un tramo que no llega en este tiempo no va a llegar.
-const LIMIT: Duration = Duration::from_secs(60);
+/// Una lectura que pasa este tiempo sin avanzar no va a llegar.
+const LIMIT: u32 = 60;
 /// Bloques de 10 s por proceso: abrir ffmpeg cuesta más que leer un bloque.
 const GROUP: usize = 5;
 /// Rango en torno a un offset ya conocido. Así B cabe en un grupo.
@@ -68,7 +70,7 @@ impl Control {
         Ok(())
     }
     /// Lee los bloques `ids`. En un archivo a medio descargar, ffmpeg puede recorrer
-    /// decenas de GB vacíos: pasado el límite se corta.
+    /// decenas de GB vacíos: si no avanza, se corta. Un disco lento sí avanza.
     pub fn read(
         &self,
         side: usize,
@@ -82,9 +84,18 @@ impl Control {
         let (done, wait) = mpsc::channel::<()>();
         thread::scope(|s| {
             s.spawn(move || {
-                if wait.recv_timeout(LIMIT) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    self.stalled.store(side + 1, Relaxed);
-                    p.stop();
+                let (mut last, mut idle) = (p.percent.load(Relaxed), 0);
+                while wait.recv_timeout(Duration::from_secs(1))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    let now = p.percent.load(Relaxed);
+                    idle = if now == last { idle + 1 } else { 0 };
+                    last = now;
+                    if idle >= LIMIT {
+                        self.stalled.store(side + 1, Relaxed);
+                        p.stop();
+                        break;
+                    }
                 }
             });
             let result = a.fill(path, track, ids, p);
@@ -118,7 +129,7 @@ pub struct Report {
     pub planned: usize,
     /// Cuántos puntos siguen el veredicto.
     pub agree: usize,
-    /// Más de la mitad de los puntos coincide y cubren buena parte de la película.
+    /// Coinciden 5 o más, son más de la mitad y llegan a los dos extremos.
     pub sure: bool,
     pub verdict: Verdict,
 }
@@ -137,6 +148,8 @@ impl Report {
         let (n, all) = (self.agree, self.planned);
         if self.sure {
             format!("{n} de {all} puntos coinciden")
+        } else if n == all {
+            format!("{n} de {all} puntos coinciden, pero son pocos: revísalo a oído")
         } else {
             format!(
                 "Solo {n} de {all} puntos coinciden y el resto no se pudo comprobar: revísalo a oído en varias partes"
@@ -448,21 +461,44 @@ impl Survey<'_> {
             if edge.len() < 2 || self.hits.len() < 2 {
                 continue;
             }
-            let t = edge[edge.len() / 2];
-            if let Some(hit) = self.one((t, self.guess(t), 300.))? {
+            // El punto más alejado primero: el del medio puede caer en la escena que falta.
+            let far = if tail { edge[edge.len() - 1] } else { edge[0] };
+            for t in [far, edge[edge.len() / 2]] {
+                let Some(hit) = self.one((t, self.guess(t), 300.))? else {
+                    continue;
+                };
                 left.retain(|&x| x != t);
                 self.add([hit]);
                 self.round(&mut left, 0., TIGHT)?;
                 self.round(&mut left, 40., 30.)?;
+                break;
             }
         }
         Ok(planned)
     }
     /// Un intento con cada punto pendiente. `wide` = 0: tanto como pueda cambiar la velocidad.
     fn round(&mut self, left: &mut Vec<f64>, shift: f64, wide: f64) -> Result<()> {
+        // Un intento corrido no puede caer sobre un punto ya medido: contaría dos veces.
+        let half = match self.grid(self.hits.first().map_or(0., |h| h.1))[..] {
+            [a, b, ..] => (b - a) / 2.,
+            _ => shift.abs(),
+        };
+        let shift = shift.clamp(-half, half);
+        let free: Vec<bool> = left
+            .iter()
+            .map(|t| {
+                shift == 0.
+                    || self
+                        .hits
+                        .iter()
+                        .all(|h| (h.0 - t - shift).abs() >= WINDOW * 0.8)
+            })
+            .collect();
         let jobs: Vec<Job> = left
             .iter()
-            .map(|&t| {
+            .zip(&free)
+            .filter(|x| *x.1)
+            .map(|(&t, _)| {
                 let (before, after) = (
                     self.hits.iter().rfind(|h| h.0 < t),
                     self.hits.iter().find(|h| h.0 > t),
@@ -486,7 +522,8 @@ impl Survey<'_> {
             .collect();
         let hits = self.batch(&jobs)?;
         let mut found = hits.iter().map(Option::is_some);
-        left.retain(|_| !found.next().unwrap());
+        let mut free = free.into_iter();
+        left.retain(|_| !(free.next().unwrap() && found.next().unwrap()));
         self.add(hits.into_iter().flatten());
         Ok(())
     }
@@ -504,7 +541,8 @@ impl Survey<'_> {
         best.map_or(vec![], |&x| close(x).collect())
     }
     /// Un punto solo que difiere puede ser una escena cambiada o música repetida.
-    /// Si a ambos lados vale el offset de la mayoría, era lo segundo.
+    /// Era lo segundo si a ambos lados vale el offset de la mayoría y, con ventanas más
+    /// cortas, el suyo no se confirma.
     fn strays(&mut self) -> Result<()> {
         let main = self.main();
         for i in (1..main.len().saturating_sub(1)).rev() {
@@ -512,6 +550,7 @@ impl Survey<'_> {
                 continue;
             }
             let (t, base) = (self.hits[i].0, self.hits[i - 1]);
+            let own = self.hits[i].1;
             let jobs = [-25., 25.].map(|dt| {
                 let x = t + dt;
                 (x, base.1 + self.slope() * (x - base.0), 2.)
@@ -521,12 +560,22 @@ impl Survey<'_> {
                 .iter()
                 .zip(jobs)
                 .all(|(h, job)| h.is_some_and(|h: Hit| (h.1 - job.1).abs() < NEAR))
+                && !self.confirmed(t, own)?
             {
                 self.hits.remove(i);
             }
         }
         self.add([]);
         Ok(())
+    }
+    /// Un offset real vale en las dos mitades de la ventana donde se midió.
+    fn confirmed(&self, t: f64, d: f64) -> Result<bool> {
+        self.ctl.check()?;
+        let [a, b] = &self.audio;
+        Ok([-WINDOW / 4., WINDOW / 4.].iter().all(|dt| {
+            auto_align(a, b, t + dt, WINDOW / 2., 1., d / 1000.)
+                .is_ok_and(|m| m.1 >= LOW && (m.0 - d).abs() < NEAR)
+        }))
     }
     fn judge(&mut self, planned: usize) -> Result<Report> {
         self.strays()?;
@@ -538,8 +587,17 @@ impl Survey<'_> {
         let fit = drift_fit(&pairs).context("Puntos repetidos")?;
         let mut offsets: Vec<f64> = pairs.iter().map(|p| p.1).collect();
         offsets.sort_by(f64::total_cmp);
-        let verdict = if offsets[offsets.len() - 1] - offsets[0] < FRAME {
-            Verdict::Fixed(offsets[offsets.len() / 2])
+        let middle = offsets[offsets.len() / 2];
+        let within = |d: f64| offsets.iter().all(|x| (x - middle).abs() < d);
+        // Entre doblajes algún punto sale decenas de ms corrido y dos bastan para inventar
+        // una velocidad. Decide si son más los que calzan con una constante o con la recta.
+        let slope = 1. - 1. / fit.r;
+        let line = |t: f64| t * 1000. * slope + fit.d_ms / fit.r;
+        let near =
+            |f: &dyn Fn(f64) -> f64| pairs.iter().filter(|p| (p.1 - f(p.0)).abs() < 5.).count();
+        let flat = near(&|_| middle) >= near(&line);
+        let verdict = if within(NEAR) || (within(FRAME) && flat) {
+            Verdict::Fixed(middle)
         } else if fit.residual < NEAR && (fit.suggested_ratio.is_some() || !cuts::jumps(&points)) {
             Verdict::Speed(fit)
         } else if !cuts::jumps(&points) {
@@ -562,7 +620,9 @@ impl Survey<'_> {
                     "la velocidad no es la misma en toda la película. Fija puntos en cada parte"
                         .into(),
                 ),
-                Ok(Outcome::Unclear(s)) => Verdict::Unclear(s),
+                Ok(Outcome::Unclear(s)) => {
+                    Verdict::Unclear(s.replacen("El offset", "el offset", 1))
+                }
                 Err(e) => Verdict::Unclear(format!("no se pudo buscar el corte. {e:#}")),
             }
         };
@@ -579,12 +639,31 @@ impl Survey<'_> {
             Verdict::Unclear(_) => false,
         };
         let good: Vec<f64> = points.iter().filter(follows).map(|p| p.0).collect();
-        let (lo, hi) = self.common(offsets[offsets.len() / 2]);
-        let covered = good.last().zip(good.first()).map_or(0., |(b, a)| b - a);
+        // Si un extremo no coincide, ahí el offset podría ser otro.
+        let grid = self.grid(self.hits[0].1);
+        let covered = match (&grid[..], &good[..]) {
+            ([_, lo, .., hi, _], [a, .., b]) => *a <= lo + 45. && *b >= hi - 45.,
+            // Con tan pocos puntos tienen que coincidir todos.
+            _ => good.len() == planned,
+        };
+        let sure = good.len() >= ENOUGH && good.len() * 2 > planned && covered;
+        // Dos películas distintas pueden compartir el comienzo. Lo que vale en una parte
+        // no se propone para el resto.
+        if let (false, Verdict::Fixed(_) | Verdict::Speed(_), [a, .., b], [lo, .., hi]) =
+            (sure, &verdict, &good[..], &grid[..])
+            && (b - a) * 2. < hi - lo
+        {
+            let why = format!(
+                "solo coincide la parte de {} a {} ({middle:+.0} ms) y el resto no. Pueden ser películas o versiones distintas: usa Auto-alinear en otras partes",
+                clock(*a),
+                clock(*b)
+            );
+            return Ok(Report::unclear(planned, points, why));
+        }
         Ok(Report {
             planned,
             agree: good.len(),
-            sure: good.len() * 2 > planned && covered > 0.4 * (hi - lo),
+            sure,
             points,
             verdict,
         })
@@ -647,4 +726,221 @@ pub fn cli(args: &[String]) -> Result<()> {
     out["audio_read_s"] = json!(blocks.load(Relaxed) * 10);
     println!("{out}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Ruido grave, como la voz o la música, con altibajos que cambian cada 0,3 s.
+    fn noise(seconds: usize, mut seed: u32) -> Vec<i16> {
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 16) as i16 as f64
+        };
+        let (mut low, mut gain) = (0., 1.);
+        (0..seconds * 8000)
+            .map(|i| {
+                if i % 2400 == 0 {
+                    gain = 0.1 + next().abs() / 32768.;
+                }
+                low += (next() * gain - low) * 0.2;
+                low as i16
+            })
+            .collect()
+    }
+    fn cut(x: &[i16], l: f64, h: f64) -> &[i16] {
+        &x[(l * 8000.) as usize..(h * 8000.) as usize]
+    }
+    fn faster(x: &[i16], r: f64) -> Vec<i16> {
+        (0..(x.len() as f64 / r) as usize - 2)
+            .map(|i| {
+                let p = i as f64 * r;
+                let (j, f) = (p as usize, p.fract());
+                (x[j] as f64 * (1. - f) + x[j + 1] as f64 * f) as i16
+            })
+            .collect()
+    }
+    fn audio(pcm: Vec<i16>) -> Audio {
+        Audio::new(0., pcm, &Default::default()).unwrap()
+    }
+    fn measure(a: Vec<i16>, b: Vec<i16>, offset: f64) -> Report {
+        let load = |_: usize, _: &mut Audio, _: (f64, f64)| Ok(());
+        let r = run([audio(a), audio(b)], &load, &Control::default(), offset).unwrap();
+        println!("{} {:?}", r.text(), r.points);
+        r
+    }
+    #[test]
+    fn offset_fijo_aunque_sea_grande() {
+        // Mucho más allá del rango inicial, y con tres minutos en silencio.
+        let mut a = noise(700, 42);
+        a[250 * 8000..450 * 8000].fill(0);
+        let b = a[150 * 8000..].to_vec();
+        let r = measure(a, b, 0.);
+        assert!(matches!(r.verdict, Verdict::Fixed(d) if (d - 150_000.).abs() < 1.));
+        assert!(r.sure && r.agree < r.planned && r.agree >= 6, "{r:?}");
+        assert!(
+            r.text()
+                .contains(&format!("{} de 10 puntos coinciden", r.agree))
+        );
+    }
+    #[test]
+    fn velocidad_distinta() {
+        let a = noise(500, 42);
+        for ratio in [25025. / 24000., 1000. / 1001.] {
+            let r = measure(a.clone(), faster(&a, ratio), 0.);
+            let Verdict::Speed(f) = r.verdict else {
+                panic!("{r:?}")
+            };
+            assert!((f.r - ratio).abs() < 2e-5 && f.suggested_ratio.is_some());
+            assert!(r.sure && r.agree == r.planned);
+        }
+    }
+    #[test]
+    fn cortes() {
+        let a = noise(600, 42);
+        let b = [cut(&a, 2., 200.), cut(&a, 203., 401.), cut(&a, 421., 600.)].concat();
+        let r = measure(a, b, 0.);
+        let Verdict::Cuts(s, _) = &r.verdict else {
+            panic!("{r:?}")
+        };
+        assert_eq!(s.len(), 3);
+        for (s, (to, d)) in s.iter().zip([(200., 2000.), (401., 5000.), (600., 25000.)]) {
+            assert!(
+                (s.offset_ms - d).abs() < 1. && (s.to - to).abs() <= 1.,
+                "{s:?}"
+            );
+        }
+        assert!(r.sure && r.agree + 1 >= r.planned, "{r:?}");
+        assert_eq!(r.json()["verdict"], "cuts");
+    }
+    #[test]
+    fn un_corte_de_minutos_deja_un_extremo_lejos() {
+        let a = noise(900, 42);
+        let b = [cut(&a, 0., 400.), cut(&a, 580., 900.)].concat();
+        let r = measure(a, b, 0.);
+        assert!(
+            matches!(&r.verdict, Verdict::Cuts(s, _) if s.len() == 2 && (s[1].offset_ms - 180_000.).abs() < 1.),
+            "{r:?}"
+        );
+    }
+    /// Veredicto de unos puntos dados, con A y B iguales.
+    fn judge(offsets: [f64; 10]) -> Report {
+        let a = audio(noise(600, 42));
+        let load = |_: usize, _: &mut Audio, _: (f64, f64)| Ok(());
+        let ctl = Control::default();
+        let mut s = Survey {
+            audio: [a.clone(), a],
+            load: &load,
+            ctl: &ctl,
+            done: 0,
+            total: 12,
+            hits: (0..10)
+                .map(|i| (30. + 55. * i as f64, offsets[i], 0.8))
+                .collect(),
+            ratio: Some(1.),
+            error: None,
+        };
+        s.judge(10).unwrap()
+    }
+    #[test]
+    fn puntos_flojos_no_inventan_una_velocidad() {
+        // Ochi, inglés contra español: 7 puntos exactos y dos corridos unos 29 ms.
+        let [x, y] = [-47.2, -47.2];
+        let r = judge([-76.7, -52.2, x, y, x, y, x, y, -18.1, x]);
+        assert!(matches!(r.verdict, Verdict::Fixed(d) if d == x), "{r:?}");
+        assert!(r.sure && r.agree == 8);
+        // Un cambio parejo de 6 ms por punto sí es una velocidad.
+        let r = judge(std::array::from_fn(|i| 6. * i as f64));
+        assert!(matches!(r.verdict, Verdict::Speed(_)), "{r:?}");
+    }
+    #[test]
+    fn un_punto_suelto_equivocado_se_aparta() {
+        // Música repetida: el punto cae en otra vuelta, pero a ambos lados vale el resto.
+        let r = judge(std::array::from_fn(|i| if i == 5 { 2500. } else { 0. }));
+        assert!(matches!(r.verdict, Verdict::Fixed(d) if d == 0.), "{r:?}");
+        assert!(r.sure && r.agree == 9 && r.points.len() == 9);
+    }
+    #[test]
+    fn peliculas_distintas_o_sin_tramo_comun() {
+        let r = measure(noise(600, 42), noise(600, 9), 0.);
+        assert!(matches!(r.verdict, Verdict::Unclear(_)) && r.points.is_empty());
+        assert!(
+            r.text()
+                .starts_with("No se pudo medir: ninguno de los 10 puntos")
+        );
+        let x = noise(40, 1);
+        let r = measure(x.clone(), x, 0.);
+        assert!(r.text().contains("Auto-alinear") && !r.sure);
+    }
+    #[test]
+    fn pocos_puntos_no_son_seguros() {
+        // Solo el primer tercio coincide: puede ser otra película con la misma introducción.
+        let a = noise(600, 42);
+        let b = [cut(&a, 1., 200.), &noise(400, 9)].concat();
+        let r = measure(a.clone(), b, 0.);
+        assert!(matches!(r.verdict, Verdict::Unclear(_)) && !r.sure, "{r:?}");
+        assert!(
+            r.points.len() >= FEW && r.text().contains("+1000 ms"),
+            "{}",
+            r.text()
+        );
+        // Coincide a trozos de punta a punta: sirve, con la advertencia.
+        let mut b = a.clone();
+        for (l, h) in [(45, 245), (305, 485)] {
+            b[l * 8000..h * 8000].copy_from_slice(&noise(h - l, 9));
+        }
+        let r = measure(a.clone(), b, 0.);
+        assert!(matches!(r.verdict, Verdict::Fixed(_)) && !r.sure, "{r:?}");
+        assert!(r.text().starts_with("Parece offset fijo"));
+        assert!(r.text().contains(&format!("Solo {} de 10", r.agree)));
+        // Un video de dos minutos no da para asegurar nada, aunque todo coincida.
+        let x = cut(&a, 0., 120.).to_vec();
+        let r = measure(x.clone(), x, 0.);
+        assert!(!r.sure && r.agree == r.planned && r.text().contains("pero son pocos"));
+    }
+    #[test]
+    fn una_escena_corrida_no_se_descarta() {
+        // 37 s con otro offset y después vuelve al de antes: a los lados todo calza.
+        let a = noise(600, 42);
+        let b = [
+            cut(&a, 0., 233.),
+            cut(&a, 230.5, 267.5),
+            cut(&a, 270., 600.),
+        ]
+        .concat();
+        let r = measure(a, b, 0.);
+        assert!(!matches!(r.verdict, Verdict::Fixed(_)), "{r:?}");
+        assert!(r.points.iter().any(|p| (p.1 + 2500.).abs() < 1.), "{r:?}");
+    }
+    #[test]
+    fn cancelar_y_archivos_ilegibles() {
+        let empty = || [Audio::empty(0., 600.), Audio::empty(0., 600.)];
+        let ctl = Control::default();
+        let load = |_: usize, _: &mut Audio, _: (f64, f64)| {
+            ctl.stop();
+            Ok(())
+        };
+        let e = run(empty(), &load, &ctl, 0.).unwrap_err();
+        assert_eq!(e.to_string(), "Cancelado");
+        let load = |side: usize, _: &mut Audio, _: (f64, f64)| {
+            ensure!(side == 0, "Audio incompleto");
+            Ok(())
+        };
+        let r = run(empty(), &load, &Control::default(), 0.).unwrap();
+        assert!(
+            r.text()
+                .contains("no se pudo leer el audio. Audio incompleto")
+        );
+        // Una lectura que no avanza se corta y se explica.
+        let ctl = Control::default();
+        let load = |side: usize, _: &mut Audio, _: (f64, f64)| {
+            if side == 1 {
+                ctl.stalled.store(2, Relaxed);
+                ctl.sides[1].stop();
+            }
+            ctl.check()
+        };
+        let r = run(empty(), &load, &ctl, 0.).unwrap();
+        assert!(r.text().contains("la lectura de B no avanza"));
+    }
 }

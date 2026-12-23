@@ -151,6 +151,20 @@ Debe compartir exactamente el mismo código de `probe`/`decode`/`spectrogram`/`a
 - Solo se comprueban los puntos manuales vecinos de un cambio.
 - `breaks.rs`: decide cuándo buscar, reserva cada archivo tramo a tramo como la vista y entrega los bloques leídos a los carriles.
 
+## Medir toda la película
+
+- `survey.rs`, sin dependencias de UI. `run(audio, load, control, offset)` devuelve los puntos fiables y un veredicto. Mide solo con `align::auto_align` y `align::needed`, ventana de 30 s, y usa la confianza mínima de `cuts.rs`.
+- 10 puntos entre el 5 y el 88 % del tramo común (menos si es corto; con menos de 3 no se mide).
+- Primer punto: 4 lugares con rango 10 s + 4,5 % del tiempo transcurrido (cubre PAL desde el comienzo) y 3 con ±300 s. Un segundo punto a 60 s distingue las velocidades conocidas. Los demás parten del punto fiable más cercano con esa velocidad y ±3 s.
+- Un punto que falla se reintenta 40 s después y 40 s antes (en un video corto, la mitad de la separación entre puntos), salvo que caiga a menos de 24 s de otro ya medido: sería contar lo mismo dos veces. El rango crece a ±30 y ±90 s, salvo entre dos vecinos que coinciden. Si falla un extremo entero, se prueba ahí con ±300 s.
+- Un punto que difiere no se descarta por eso. Solo se aparta si está solo, a 25 s, a ambos lados, vale el offset de la mayoría y el suyo no se confirma con dos ventanas de 15 s.
+- Veredicto: fijo si todos quedan a menos de 20 ms de la mediana, o a menos de 40 ms si la recta no explica más puntos que ella (entre doblajes, un par de puntos flojos inventaría una velocidad); velocidad si `drift_fit` deja menos de 20 ms; si no, `Finder`. El offset de cada parte sale de los puntos cuya ventana no pisa el corte.
+- «Seguro» exige que coincidan 5 o más, que sean más de la mitad y que lleguen a los dos extremos. Si no es seguro y lo que coincide cubre menos de la mitad del recorrido, no se propone nada: dos películas distintas pueden compartir la introducción. Una escena de minutos que falta deja un extremo sin coincidir: no puede pasar por offset fijo.
+- A y B se leen a la vez, hasta 50 s por proceso, y cada punto se correlaciona mientras se lee el siguiente. Un proceso que pasa 60 s sin avanzar se corta: en una descarga incompleta ffmpeg recorrería decenas de GB vacíos.
+- `sweep.rs`: el hilo, el avance y el resultado. Antes de tomar el turno de un archivo espera si a la vista, a Auto-alinear o a «Analizar vista» les falta algo de él. La marca caduca a los 300 ms, porque una ventana minimizada no se redibuja. El resultado espera a que se suelte el botón del ratón: arrastrar B también mueve el offset.
+- Cancelar retoma la búsqueda de cortes que hubiera en curso. Aplicar es un paso del historial aunque el offset no cambie. Cada paso guarda puntos, cortes y veredicto, y al deshacer o rehacer se intercambian con los actuales.
+- En `cuts.rs`, si A trae más de 30 s que B no tiene, el corte se acota por fuera de esa escena: dentro de ella nada coincide.
+
 ## Subtítulos
 
 - `mkv.rs`: lee solo cabecera, Tracks, Cues y los bloques de la pista. Si falta el índice o algo no cuadra, `subs.rs` copia la pista con ffmpeg a un temporal y lo lee igual.

@@ -81,6 +81,8 @@ use captions::{Captions, Comparison};
 mod breaks;
 #[path = "recall.rs"]
 mod recall;
+#[path = "sweep.rs"]
+mod sweep;
 use crate::memory::Ident;
 #[path = "views.rs"]
 mod views;
@@ -680,6 +682,8 @@ mod transport;
 struct History {
     done: Vec<f64>,
     undone: Vec<f64>,
+    // Pasos olvidados por el límite: así la profundidad de cada paso no cambia.
+    dropped: usize,
     settled: f64,
     seen: f64,
     changed: Option<std::time::Instant>,
@@ -700,13 +704,26 @@ impl History {
     }
     fn commit(&mut self, offset: f64) {
         if offset != self.settled {
-            self.done.push(self.settled);
-            if self.done.len() > 500 {
-                self.done.remove(0);
-            }
-            self.undone.clear();
-            self.settled = offset;
+            self.add(offset);
         }
+    }
+    fn add(&mut self, offset: f64) {
+        self.done.push(self.settled);
+        if self.done.len() > 500 {
+            self.done.remove(0);
+            self.dropped += 1;
+        }
+        self.undone.clear();
+        self.settled = offset;
+    }
+    // Confirma lo pendiente y agrega un paso aunque el offset quede igual.
+    fn push(&mut self, old: f64, new: f64) {
+        self.commit(old);
+        self.add(new);
+        self.seen = new;
+    }
+    fn depth(&self) -> usize {
+        self.dropped + self.done.len()
     }
     fn jump(&mut self, offset: f64, undo: bool) -> Option<f64> {
         self.commit(offset);
@@ -780,6 +797,7 @@ fn round_ticks() {
 struct App {
     recall: recall::Recall,
     cuts: breaks::Cuts,
+    sweep: sweep::Sweep,
     comparison: Comparison,
     play: transport::Transport,
     view: View,
@@ -806,6 +824,7 @@ impl Default for App {
         Self {
             recall: Default::default(),
             cuts: Default::default(),
+            sweep: Default::default(),
             comparison: Default::default(),
             play: Default::default(),
             view: View::default(),
@@ -838,6 +857,7 @@ impl App {
         self.history = History::default();
         self.points.clear();
         self.cuts = Default::default();
+        self.sweep = Default::default();
         self.recall.detach();
         self.preparing = None;
         self.pending = None;
@@ -851,6 +871,7 @@ impl App {
             let c = self.center - shift;
             (self.span <= 180.).then_some((c - self.span / 2., c + self.span / 2.))
         });
+        self.yield_to_view(needs, visible);
         // Si ambas ranuras comparten archivo, atender la vista antes del barrido.
         let mut order = [0usize, 1];
         order.sort_by_key(|&i| {
@@ -939,10 +960,13 @@ impl App {
         }
     }
     fn step_history(&mut self, undo: bool) {
+        self.prepare_step();
         if let Some(offset) = self.history.jump(self.offset, undo) {
             self.offset = offset;
             self.confidence = None;
-            self.undo_discard();
+            if !self.step_mark(undo) {
+                self.undo_discard();
+            }
         }
     }
     fn ready(&self) -> bool {
@@ -1173,6 +1197,7 @@ impl App {
                         Some([self.center, self.window, self.range, self.offset / 1000.]);
                     self.message.clear();
                 }
+                self.sweep_controls(ui);
             }
             for (undo, name, tip, enabled) in [
                 (
@@ -1265,7 +1290,8 @@ impl App {
             ui.colored_label(GOLD, cuts);
             return;
         }
-        if self.cut_results(ui) {
+        let verdict = self.sweep_results(ui);
+        if verdict == Some(sweep::Kind::Cuts) || self.cut_results(ui) {
             return;
         }
         let mut d = self.offset;
@@ -1280,7 +1306,10 @@ impl App {
         if fitted.len() < self.points.len() {
             ui.small("Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo, mejor entre pistas del mismo idioma.");
         }
-        if let Some(f) = drift_fit(&fitted) {
+        // Con offset fijo los comandos usan el medido: este ajuste podría contradecirlo.
+        if verdict != Some(sweep::Kind::Fixed)
+            && let Some(f) = drift_fit(&fitted)
+        {
             if f.residual < 5. && (f.r - 1.).abs() < 1e-5 {
                 ui.colored_label(
                     ACCENT,
@@ -1353,6 +1382,11 @@ impl eframe::App for App {
             self.poll_slot(i);
         }
         self.poll_measure();
+        // El resultado espera a que se suelte el botón del ratón y se atienda ese clic: puede
+        // estar arrastrando B, que mueve el offset, o pulsando Cancelar.
+        if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+            self.poll_sweep();
+        }
         Panel::right("Video A")
             .resizable(true)
             .default_size(420.)
@@ -1512,6 +1546,7 @@ impl eframe::App for App {
             .any(|s| s.job.is_some() || s.captions.loading() || s.all || s.manual.is_some())
             || self.comparison.busy()
             || self.cuts.busy()
+            || self.sweep.busy()
             || self.recall.waiting()
             || self.pending.is_some()
             || self.preparing.is_some()
