@@ -134,3 +134,7 @@ de `VCRUNTIME140.dll`. Busca `ffmpeg.exe` y `ffprobe.exe` primero en su misma ca
 Para armar una carpeta que funcione en cualquier Windows de 64 bits sin instalar nada, junta `mkv-offset.exe`,
 `ffmpeg.exe` y `ffprobe.exe` (más la licencia de ffmpeg) en una carpeta. `dist/` contiene esa carpeta y su zip.
 Solo requiere un driver de video con OpenGL.
+
+## Licencia
+
+[MIT](LICENSE). ffmpeg y ffprobe son programas aparte, con su propia licencia.
