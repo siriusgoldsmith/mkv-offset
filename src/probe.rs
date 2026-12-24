@@ -1,7 +1,10 @@
-use crate::lang::say;
+use crate::{
+    lang::say,
+    tools::{self, command},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::path::Path;
 
 #[derive(Clone, Default, Debug)]
 pub struct Track {
@@ -68,26 +71,10 @@ fn fraction(s: &str) -> Option<(u32, u32)> {
     let (a, b) = s.split_once(['/', ':'])?;
     Some((a.parse().ok()?, b.parse().ok()?)).filter(|&(a, b)| a > 0 && b > 0)
 }
-/// Ruta de una herramienta externa (ffmpeg, ffprobe): primero junto a este ejecutable
-/// (uso portable), si no, se busca en el PATH.
-pub fn tool(name: &str) -> std::path::PathBuf {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| Some(exe.parent()?.join(&file)))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| file.into())
-}
-pub fn command(name: &str) -> Command {
-    let mut c = Command::new(tool(name));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
-    c
-}
 pub fn probe(path: &Path) -> Result<Info> {
+    // La reproducción lo pide desde el hilo de la ventana, siempre después de esto: que ahí no
+    // tenga que esperar.
+    tools::tool("ffmpeg");
     let out = command("ffprobe")
         .args([
             "-v",
@@ -100,12 +87,7 @@ pub fn probe(path: &Path) -> Result<Info> {
         ])
         .arg(path)
         .output()
-        .with_context(|| {
-            say!(
-                "No se pudo iniciar ffprobe. Ponlo junto a mkv-offset.exe o en el PATH",
-                "Could not start ffprobe. Put it next to mkv-offset.exe or in the PATH"
-            )
-        })?;
+        .map_err(|e| tools::failed("ffprobe", e))?;
     ensure!(
         out.status.success(),
         "ffprobe: {}",

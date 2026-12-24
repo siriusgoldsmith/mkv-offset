@@ -20,7 +20,9 @@ Los tiempos son de **la línea de tiempo del contenedor** (lo que usa mkvmerge),
 
 ## Dependencias externas
 
-- `ffprobe` y `ffmpeg` en el PATH (en esta máquina: ffmpeg 9.1 full build). Si faltan, mostrar un error claro en la UI.
+- `ffprobe` y `ffmpeg` (en esta máquina: 9.1 full build). `tools.rs` los busca junto al ejecutable, luego los incluidos y por último en el PATH. Si faltan, mostrar un error claro en la UI.
+- Feature `portable` (`cargo build --release --features portable`): `build.rs` comprime los tres archivos de `dist/ffmpeg/` en un flujo zstd dentro del ejecutable. `tools/included.rs` los saca una vez a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` o, si no se puede, a `mkv-offset\ffmpeg-<id>\` en la carpeta temporal. Escribe en `ffmpeg-<id>.<pid>.tmp` y renombra. Se reutiliza si los tamaños coinciden; si no, se rehace. Después borra las carpetas de otros id y los `.tmp` de más de una hora.
+- La ventana los prepara en un hilo al abrir. `probe` deja listos los dos, así la reproducción, que inicia ffmpeg desde el hilo de la ventana, nunca espera.
 - No usar librerías de decodificación en Rust puro (symphonia, etc.): los remux traen TrueHD, DTS-HD, E-AC3, que no soportan.
 
 Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egui`, `rfd` (diálogo de archivos),
@@ -97,7 +99,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
 - El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
 - La ventana Crear MKV mide 694×540, menos si no cabe, con el pie siempre abajo. Las tablas de A y de B tienen las mismas columnas.
-- El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el link a GitHub y el idioma. Ambos llegan al margen derecho del panel.
+- El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el idioma, la versión y el link a GitHub. Ambos llegan al margen derecho del panel.
 - `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados y entre temas.
 
 ### Temas

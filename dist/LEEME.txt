@@ -1,9 +1,12 @@
 mkv-offset (portable)
 
-Copia esta carpeta completa a cualquier Windows 10/11 de 64 bits y abre mkv-offset.exe.
-No necesita instalar nada: usa el ffmpeg.exe y ffprobe.exe de esta misma carpeta
-(si los quitas, los busca en el PATH). Solo "Crear MKV..." necesita además mkvmerge:
-instala MKVToolNix o deja mkvmerge.exe en esta carpeta.
+Es un solo archivo: copia mkv-offset.exe a cualquier Windows 10/11 de 64 bits y ábrelo.
+No hay que instalar nada: trae ffmpeg y ffprobe adentro. La primera vez los saca (unos 460 MB)
+a %LOCALAPPDATA%\mkv-offset, tarda unos segundos y después los reutiliza. Puedes borrar
+su carpeta, ffmpeg-..., y se vuelve a crear. Para usar otro ffmpeg, deja su ffmpeg.exe y su
+ffprobe.exe junto al programa: tienen prioridad.
+Solo "Crear MKV..." necesita además mkvmerge: instala MKVToolNix o deja mkvmerge.exe junto
+al programa.
 
 Uso:  mkv-offset.exe "remux.mkv" "otro.mkv"   (o arrastra los archivos a la ventana)
 
@@ -42,5 +45,7 @@ hasta 100 ms corrida.
 
 Offset = t_A - t_B en ms. Positivo = retrasar las pistas de B (mkvmerge --sync TID:offset).
 
-ffmpeg/ffprobe: build 9.1 "full" de gyan.dev, licencia GPLv3 (ver FFMPEG-LICENSE.txt).
+ffmpeg/ffprobe: build 9.1 "full" de gyan.dev, licencia GPLv3. La licencia
+(FFMPEG-LICENSE.txt) queda junto a ellos, en %LOCALAPPDATA%\mkv-offset\ffmpeg-...
+Su código fuente está en ffmpeg.org y gyan.dev.
 Requiere una tarjeta de video con OpenGL (cualquier driver normal; puede fallar en VMs sin aceleración).

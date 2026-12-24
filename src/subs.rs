@@ -171,7 +171,7 @@ fn fallback(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> R
             Err(e) => return Err(e.into()),
         }
     };
-    let mut cmd = crate::probe::command("ffmpeg");
+    let mut cmd = crate::tools::command("ffmpeg");
     cmd.args(["-nostdin", "-v", "error", "-y", "-copyts", "-i"])
         .arg(path)
         .args([

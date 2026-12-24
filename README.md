@@ -1,6 +1,6 @@
 # mkv-offset
 
-Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video. Con MKVToolNix instalado también crea el MKV final. Nunca modifica los archivos que abres.
+Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video (la [versión portable](#versión-portable) ya los trae). Con MKVToolNix instalado también crea el MKV final. Nunca modifica los archivos que abres.
 
 ```powershell
 cargo build --release
@@ -16,7 +16,7 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los mensajes de la medición salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
 
-Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor. Junto a ese link se elige el idioma, **Español** o **English**: la primera vez se usa el de Windows, y después se recuerda igual que el tema. La línea de comandos usa el mismo idioma.
+Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor. A su lado están la versión, que también escribe `mkv-offset --version`, y el idioma, **Español** o **English**: la primera vez se usa el de Windows, y después se recuerda igual que el tema. La línea de comandos usa el mismo idioma.
 
 ### Reglas y reproducción
 
@@ -187,12 +187,25 @@ Escribe un PPM P6 y devuelve JSON con el tiempo solicitado, el PTS en segundos, 
 
 ## Versión portable
 
-`mkv-offset.exe` se compila con el runtime de C incluido (`.cargo/config.toml`, `+crt-static`), así que no depende
-de `VCRUNTIME140.dll`. Busca `ffmpeg.exe` y `ffprobe.exe` primero en su misma carpeta y, si no están, en el PATH.
+Un solo `mkv-offset.exe`, con ffmpeg y ffprobe adentro, que funciona en cualquier Windows de 64 bits sin instalar nada.
+Solo requiere un driver de video con OpenGL. Para compilarla, deja `ffmpeg.exe`, `ffprobe.exe` y `FFMPEG-LICENSE.txt`
+en `dist/ffmpeg/`:
 
-Para armar una carpeta que funcione en cualquier Windows de 64 bits sin instalar nada, junta `mkv-offset.exe`,
-`ffmpeg.exe` y `ffprobe.exe` (más la licencia de ffmpeg) en una carpeta. `dist/` contiene esa carpeta y su zip.
-Solo requiere un driver de video con OpenGL.
+```powershell
+cargo build --release --features portable
+```
+
+La primera vez comprime los tres archivos, lo que tarda unos minutos. Sin la feature no hacen falta.
+
+`ffmpeg.exe` y `ffprobe.exe` se buscan en este orden:
+
+1. Junto a `mkv-offset.exe`, para poder usar otra versión.
+2. Los incluidos, si los hay. La primera vez se sacan a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` (unos 460 MB) y después
+   se reutilizan. Si ahí no se puede escribir, van a la carpeta temporal. Esa carpeta se puede borrar: se vuelve a crear.
+   Una versión con otro ffmpeg borra la anterior.
+3. En el PATH.
+
+El runtime de C también va incluido (`.cargo/config.toml`, `+crt-static`): no depende de `VCRUNTIME140.dll`.
 
 ## Licencia
 

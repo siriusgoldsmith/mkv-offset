@@ -148,7 +148,7 @@ impl Choice {
         ctx.request_repaint();
         self.settings.save();
     }
-    /// Pie del panel: idioma a la izquierda y GitHub a la derecha.
+    /// Pie del panel: idioma a la izquierda; a la derecha, la versión y GitHub.
     pub fn foot(&mut self, ui: &mut Ui) {
         let now = self.settings.lang;
         let mut lang = now;
@@ -166,7 +166,10 @@ impl Choice {
             self.settings.speak(lang);
             ui.ctx().request_repaint();
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), github);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            github(ui);
+            ui.weak(RichText::new(VERSION).small());
+        });
     }
     /// La barra de título sigue al tema. En oscuro el fondo es el de siempre.
     pub fn sync(&mut self, ui: &Ui) {
@@ -198,6 +201,7 @@ impl Choice {
     }
 }
 
+pub(super) const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const GITHUB: &str = "https://github.com/siriusgoldsmith";
 fn github(ui: &mut Ui) {
     ui.hyperlink_to("GitHub", GITHUB).on_hover_text(GITHUB);

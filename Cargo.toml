@@ -1,6 +1,6 @@
 [package]
 name = "mkv-offset"
-version = "0.1.0"
+version = "0.8.0"
 edition = "2024"
 license = "MIT"
 
@@ -15,6 +15,20 @@ rfd = "0.18"
 cpal = "0.18.2"
 flate2 = "1"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+zstd = { version = "0.13", optional = true }
+
+[build-dependencies]
+zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
+
+[features]
+# Un solo ejecutable, con ffmpeg y ffprobe adentro. Los toma de dist/ffmpeg/.
+portable = ["dep:zstd"]
+
+# Cargo no optimiza lo que usa build.rs, y ahí comprimir tardaría varias veces más.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+[profile.release.package.zstd-sys]
+opt-level = 3
 
 # Las pruebas correlacionan minutos de audio: sin optimizar tardarían 20 veces más.
 [profile.test]

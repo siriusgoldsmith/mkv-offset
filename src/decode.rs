@@ -1,8 +1,9 @@
 use crate::{
     lang::say,
     lean::{Feed, Tune},
-    probe::{Track, command},
+    probe::Track,
     spectrogram,
+    tools::{self, command},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -287,12 +288,7 @@ fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| {
-            say!(
-                "No se pudo iniciar ffmpeg. Ponlo junto a mkv-offset.exe o en el PATH",
-                "Could not start ffmpeg. Put it next to mkv-offset.exe or in the PATH"
-            )
-        })?;
+        .map_err(|e| tools::failed("ffmpeg", e))?;
     let mut err = child.stderr.take().unwrap();
     let errors = std::thread::spawn(move || {
         let mut s = String::new();
@@ -365,7 +361,10 @@ pub fn voice(path: &Path, t: &Track, l: usize, h: usize, p: &Progress) -> Result
 pub fn extract(mut cmd: std::process::Command, p: &Progress, duration: f64) -> Result<()> {
     use std::io::BufRead;
     ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
-    let mut child = cmd.stdout(Stdio::piped()).spawn()?;
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| tools::failed("ffmpeg", e))?;
     let out = child
         .stdout
         .take()

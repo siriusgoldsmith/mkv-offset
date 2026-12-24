@@ -336,7 +336,7 @@ fn retime(data: &mut [u8], number: u64, time: impl Fn(i64) -> i64) {
 #[ignore = "Requiere ffmpeg y testdata"]
 fn truehd_sparse_sync() {
     let tmp = Temp::new("sync128", &[]);
-    let ok = crate::probe::command("ffmpeg")
+    let ok = crate::tools::command("ffmpeg")
         .args(["-nostdin", "-v", "error", "-y", "-i", AC3, "-t", "60"])
         .args(["-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy"])
         .args(["-c:a", "truehd", "-strict", "-2", "-max_interval", "128"])

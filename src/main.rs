@@ -12,6 +12,7 @@ mod settings;
 mod spectrogram;
 mod subs;
 mod survey;
+mod tools;
 mod ui;
 mod video;
 use crate::lang::say;
@@ -50,6 +51,10 @@ fn read(path: &str, index: &str, full: bool, bounds: Vec<(f64, f64)>) -> Result<
 }
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--version") {
+        println!("mkv-offset {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     lang::set(settings::Settings::open().lang);
     if args.first().is_some_and(|s| s == "remux") {
         return remux::cli(&args);

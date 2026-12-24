@@ -53,7 +53,7 @@ fn spawn(cmd: &mut Command) -> Result<(Guard, ChildStdout, std::process::ChildSt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| say!("No se pudo iniciar ffmpeg", "Could not start ffmpeg"))?;
+        .map_err(|e| crate::tools::failed("ffmpeg", e))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     Ok((Guard(Arc::new(Process(Mutex::new(child)))), out, err))
@@ -696,7 +696,7 @@ impl Movie {
         let filter = format!(
             "select='gte(t,{start})',settb=1/1000000,showinfo=checksum=0,scale={width}:{h}:flags=fast_bilinear,setsar=1{tone}"
         );
-        let mut cmd = probe::command("ffmpeg");
+        let mut cmd = crate::tools::command("ffmpeg");
         cmd.args([
             "-nostdin",
             "-hide_banner",

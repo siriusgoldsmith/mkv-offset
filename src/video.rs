@@ -1,6 +1,7 @@
 use crate::{
     lang::say,
-    probe::{Video, command},
+    probe::Video,
+    tools::{self, command},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -92,7 +93,7 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .with_context(|| say!("No se pudo iniciar ffmpeg", "Could not start ffmpeg"))?;
+            .map_err(|e| tools::failed("ffmpeg", e))?;
         fn drain(
             mut pipe: impl Read + Send + 'static,
         ) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {

@@ -1,9 +1,12 @@
 mkv-offset (portable)
 
-Copy this whole folder to any 64-bit Windows 10/11 PC and open mkv-offset.exe.
-There is nothing to install: it uses the ffmpeg.exe and ffprobe.exe in this same folder
-(if you remove them, it looks for them in the PATH). Only "Create MKV..." also needs mkvmerge:
-install MKVToolNix or put mkvmerge.exe in this folder.
+It is a single file: copy mkv-offset.exe to any 64-bit Windows 10/11 PC and open it.
+There is nothing to install: ffmpeg and ffprobe are inside. The first time, it extracts them
+(about 460 MB) to %LOCALAPPDATA%\mkv-offset, which takes a few seconds, and then reuses
+them. You can delete their folder, ffmpeg-..., and it is created again. To use another ffmpeg,
+put its ffmpeg.exe and ffprobe.exe next to the program: they take priority.
+Only "Create MKV..." also needs mkvmerge: install MKVToolNix or put mkvmerge.exe next to
+the program.
 
 Usage:  mkv-offset.exe "remux.mkv" "other.mkv"   (or drag the files onto the window)
 
@@ -42,5 +45,7 @@ off by up to 100 ms.
 
 Offset = t_A - t_B in ms. Positive = delay the tracks of B (mkvmerge --sync TID:offset).
 
-ffmpeg/ffprobe: gyan.dev "full" build 9.1, GPLv3 license (see FFMPEG-LICENSE.txt).
+ffmpeg/ffprobe: gyan.dev "full" build 9.1, GPLv3 license. The license
+(FFMPEG-LICENSE.txt) is next to them, in %LOCALAPPDATA%\mkv-offset\ffmpeg-...
+Their source code is at ffmpeg.org and gyan.dev.
 Requires a graphics card with OpenGL (any normal driver; it may fail in VMs without acceleration).

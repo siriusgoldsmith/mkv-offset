@@ -1840,6 +1840,7 @@ impl eframe::App for App {
     }
 }
 pub fn run(paths: Vec<String>) -> Result<()> {
+    crate::tools::prepare();
     let mut app = App::default();
     app.recall.store = crate::memory::Store::open();
     app.look = theme::Choice::open();
@@ -1893,7 +1894,7 @@ mod tests {
         all
     }
     // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
-    const STILL: [[&str; 2]; 44] = [
+    const STILL: [[&str; 2]; 45] = [
         ["A   Referencia", "A   Reference"],
         ["B   A alinear", "B   To align"],
         ["Abrir…", "Open…"],
@@ -1938,6 +1939,7 @@ mod tests {
         ["1 fot. »", "1 frame »"],
         ["Mostrar también B", "Show B too"],
         ["GitHub", "GitHub"],
+        [theme::VERSION, theme::VERSION],
     ];
     // Lo único que cambia de texto con el tema: claro y oscuro.
     const THEME: [[&str; 2]; 2] = [["Modo oscuro", "Dark mode"], ["Modo claro", "Light mode"]];
@@ -1948,8 +1950,9 @@ mod tests {
         (vec2(1100., 680.), true),
     ];
     // Lo que se escribe igual en los dos idiomas. Los comandos, por su comienzo.
-    const SAME: [&str; 14] = [
+    const SAME: [&str; 15] = [
         "GitHub",
+        theme::VERSION,
         "Video A",
         "Offset B",
         "A",
@@ -2326,6 +2329,10 @@ mod tests {
                     t.rect
                 };
                 let (choice, link) = (at(lang.name()), at("GitHub"));
+                let version = at(theme::VERSION);
+                // Entre los dos y sin tocar el selector, que mide más que su texto.
+                let picker = 1080. - 220. + 8. + theme::WIDTH;
+                assert!(picker < version.left() && version.right() < link.left());
                 assert!(choice.left() > 1080. - 220. && choice.right() + 30. < link.left());
                 assert!(at("Video A").right() < at(t!("Modo oscuro", "Dark mode")).left());
             });
