@@ -398,37 +398,58 @@ impl Slot {
     }
     /// Duración, avance o error, siempre dentro de la misma celda.
     fn state(&mut self, ui: &mut Ui, i: usize) {
-        if !self.error.is_empty() {
-            self.show_error(ui);
-            return;
-        }
-        let audio = self.audio.as_ref().filter(|_| i == 0 || self.sub.is_none());
-        let cancel = audio.is_some() && (self.all || self.manual.is_some());
-        let active = self.active.filter(|_| self.job.is_some());
-        if !cancel && self.captions.pending() {
-            self.caption_state(ui);
-        } else if let Some(a) = audio.filter(|_| cancel || active.is_some()) {
-            let (done, all) = (a.blocks.iter().flatten().count(), a.blocks.len());
-            let part = ProgressBar::new(done as f32 / all as f32);
-            let r = bar(ui, part, 126., &format!("Analizando {done}/{all}"));
-            if let Some(k) = active {
-                let lo = a.start + k as f64 * 10.;
-                let clock = |v| timestamp(v).split('.').next().unwrap().to_owned();
-                r.on_hover_text(format!("{}–{}", clock(lo), clock((lo + 10.).min(a.end()))));
-            }
-            if cancel && ui.button("Cancelar").clicked() {
+        let audio = self.audio.is_some() && (i == 0 || self.sub.is_none());
+        // Cancelar está a mano también si algo falló a mitad del análisis.
+        if audio && (self.all || self.manual.is_some()) {
+            let mut cancel = false;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                cancel = ui.button("Cancelar").clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if !self.show_problem(ui) {
+                        self.show_progress(ui);
+                    }
+                });
+            });
+            if cancel {
                 self.all = false;
                 self.manual = None;
                 self.progress.stop();
                 self.job = None;
                 self.active = None;
             }
-        } else if let Some(a) = audio {
+        } else if self.show_problem(ui) {
+        } else if self.captions.loading() {
+            self.caption_state(ui);
+        } else if audio && self.active.is_some() && self.job.is_some() {
+            self.show_progress(ui);
+        } else if let Some(a) = self.audio.as_ref().filter(|_| audio) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.monospace(timestamp(a.end()))
             });
         } else if self.job.is_some() {
             ui.spinner();
+        }
+    }
+    /// Devuelve true si había un error que mostrar.
+    fn show_problem(&mut self, ui: &mut Ui) -> bool {
+        if !self.error.is_empty() {
+            self.show_error(ui);
+        } else if self.captions.failed() {
+            self.caption_state(ui);
+        } else {
+            return false;
+        }
+        true
+    }
+    fn show_progress(&self, ui: &mut Ui) {
+        let Some(a) = &self.audio else { return };
+        let (done, all) = (a.blocks.iter().flatten().count(), a.blocks.len());
+        let part = ProgressBar::new(done as f32 / all as f32);
+        let r = bar(ui, part, 126., &format!("Analizando {done}/{all}"));
+        if let Some(k) = self.active.filter(|_| self.job.is_some()) {
+            let lo = a.start + k as f64 * 10.;
+            let clock = |v| timestamp(v).split('.').next().unwrap().to_owned();
+            r.on_hover_text(format!("{}–{}", clock(lo), clock((lo + 10.).min(a.end()))));
         }
     }
     fn draw(&mut self, ui: &Ui, r: Rect, left: f64, span: f64, i: usize, view: View) {
@@ -1903,7 +1924,7 @@ mod tests {
                 .map(|i| (10. + 20. * i as f64, 500., Some(0.9)))
                 .collect();
         }
-        let states: [State; 23] = [
+        let states: [State; 24] = [
             ("offset negativo", |a| a.offset = -1350.),
             ("offset largo", |a| a.offset = 123456.789),
             ("offset muy largo", |a| a.offset = -300000.123),
@@ -1935,6 +1956,10 @@ mod tests {
             ("analizando", |a| {
                 a.slots[0].all = true;
                 a.slots[1].error = "ffmpeg falló: ".repeat(20);
+            }),
+            ("falla al analizar", |a| {
+                a.slots[0].all = true;
+                a.slots[0].error = "ffmpeg falló: ".repeat(20);
             }),
             ("no se pudo abrir", |a| {
                 a.slots[1] = Slot::default();
@@ -1993,6 +2018,10 @@ mod tests {
                     _ => "Vista",
                 };
                 place(&all, shown);
+                if state == "falla al analizar" {
+                    let (retry, cancel) = (place(&all, "Reintentar"), place(&all, "Cancelar"));
+                    assert!(retry.right() < cancel.left());
+                }
                 if app.play.backend.is_some() {
                     let pause = place(&all, "Pausa").center();
                     assert!((pause - play).length() < 1., "{state}");

@@ -588,7 +588,6 @@ impl App {
         ui.add_space(6.);
         ui.horizontal(|ui| {
             ui.label("Guardar como");
-            ui.strong(name(&c.output));
             if ui.button("Cambiar…").clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("Matroska", &["mkv"])
@@ -601,6 +600,8 @@ impl App {
                     .map_or_else(String::new, |e| e.to_string());
                 c.output = path;
             }
+            // Después del botón: un nombre largo no lo saca de la ventana.
+            brief(ui, RichText::new(name(&c.output)).strong());
         });
         if let Some(folder) = c.output.parent() {
             ui.add(Label::new(format!("En {}", folder.display())).truncate());

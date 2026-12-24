@@ -147,9 +147,8 @@ impl Captions {
     pub(super) fn loading(&self) -> bool {
         self.job.is_some()
     }
-    /// Hay algo que decir en la celda de estado.
-    pub(super) fn pending(&self) -> bool {
-        self.loading() || !self.error.is_empty()
+    pub(super) fn failed(&self) -> bool {
+        !self.loading() && !self.error.is_empty()
     }
 }
 impl Slot {

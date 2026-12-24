@@ -14,7 +14,7 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 ### La ventana
 
-Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los avisos salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
+Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los mensajes de la medición salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
 
 ### Reglas y reproducción
 
@@ -66,7 +66,7 @@ B también puede ser un subtítulo: una pista de un MKV (elígela en el selector
 
 Al pasar B de audio a subtítulos del mismo archivo se conservan el offset y los puntos: sirve para medir con el audio y comprobar los subtítulos.
 
-**Comparar con**, en la fila de A, elige la referencia de **Auto-alinear**:
+El segundo selector de la fila de A («con …») elige la referencia de **Auto-alinear**:
 
 - **Un subtítulo de A**, en cualquier idioma. Es lo más preciso y usa la pista completa. Detecta diferencias de velocidad (PAL y afines) y versiones con cortes distintos. Entre pistas de la misma edición el error típico es de 1 ms. Entre ediciones distintas, cada una coloca sus líneas a su manera: lo normal son 10–110 ms, y en un caso real fueron unos 680 ms.
 - **Audio de A (voz)**, cuando A no tiene subtítulos. Busca la voz en una **Ventana** de 600 s alrededor del centro, dentro de un **Rango** de ±60 s. La precisión es de ~±150 ms: afina a oído. Activa **Superponer** para ver los bloques de B sobre el audio de A.

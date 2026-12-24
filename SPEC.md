@@ -93,10 +93,10 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 
 - Ningún control cambia de lugar ni de tamaño por un cambio de estado. Medidas y celdas fijas en `layout.rs`; lo que no cabe se trunca y se lee completo al pasar el puntero.
 - Ventana mínima 1100×680. La columna izquierda tiene 10 px de margen y filas de hasta 840 px; el panel de video le deja siempre ese ancho.
-- De arriba abajo: A y B (mismas columnas; la última es el estado: duración, avance o error), vista, análisis, línea de tiempo, reproducción, offset (botones simétricos alrededor del valor), medición, avisos, resultados y Crear MKV. La línea de tiempo toma el alto que sobra (mínimo 176 px); lo de abajo mide siempre lo mismo.
+- De arriba abajo: A y B (mismas columnas; la última es el estado: duración, avance o error), vista, análisis, línea de tiempo, reproducción, offset (botones simétricos alrededor del valor, que queda bajo la línea central), medición, avisos, resultados y Crear MKV. La línea de tiempo toma el alto que sobra (mínimo 176 px); lo de abajo mide siempre lo mismo.
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
-- El video reserva un recuadro con su proporción (16:9 si no hay) y dos líneas debajo. Sin imagen, el aviso va dentro del recuadro.
-- La ventana Crear MKV mide 680×440, menos si no cabe, con el pie siempre abajo.
+- El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
+- La ventana Crear MKV mide 694×440, menos si no cabe, con el pie siempre abajo.
 - `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados.
 
 ### Vistas de los carriles
