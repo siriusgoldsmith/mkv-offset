@@ -67,7 +67,7 @@ pub(super) fn rule(ui: &mut Ui) {
 pub(super) fn command_list(ui: &mut Ui, note: &str, commands: Vec<String>) {
     let size = vec2(ui.available_width(), NOTE);
     area(ui, size, Layout::left_to_right(Align::Center), |ui| {
-        brief(ui, RichText::new(note).small())
+        brief(ui, RichText::new(note).size(12.).weak())
     });
     for cmd in commands {
         line(ui, |ui| {
@@ -82,8 +82,8 @@ pub(super) fn outside(first: f64, last: f64) -> String {
     let (first, last) = (timestamp(first), timestamp(last));
     format!("Fuera del video ({first} – {last})")
 }
-/// Recuadro con la proporción del video, haya imagen o no, y dos líneas fijas debajo.
-/// Sin imagen, el aviso va dentro. Devuelve dónde quedó la imagen.
+/// Recuadro con la proporción del video, haya imagen o no, y una línea fija debajo.
+/// El aviso va dentro: al centro o, con imagen, arriba. Devuelve dónde quedó la imagen.
 pub(super) fn picture(
     ui: &mut Ui,
     video: Option<&crate::probe::Video>,
@@ -104,6 +104,17 @@ pub(super) fn picture(
     if let Some((id, _)) = image {
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         p.image(id, rect, uv, Color32::WHITE);
+        if !note.is_empty() {
+            let font = FontId::proportional(13.);
+            let mut job =
+                eframe::egui::text::LayoutJob::simple_singleline(note.to_owned(), font, color);
+            job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width - 16.);
+            let g = p.layout_job(job);
+            let back = Rect::from_min_size(rect.min, g.size() + vec2(16., 8.));
+            p.rect_filled(back, 0., Color32::from_black_alpha(180));
+            p.galley(rect.min + vec2(8., 4.), g, color);
+            r.on_hover_text(note);
+        }
     } else {
         p.rect_filled(rect, 3., Color32::from_rgb(13, 14, 21));
         let font = FontId::proportional(14.);
@@ -128,11 +139,6 @@ pub(super) fn picture(
                 "#{} · {} · {}×{} · {:.3} fps",
                 v.index, v.codec, v.width, v.height, fps
             ));
-        }
-    });
-    line(ui, |ui| {
-        if image.is_some() {
-            brief(ui, RichText::new(note).color(color));
         }
     });
     image.map(|_| rect)

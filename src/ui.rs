@@ -424,7 +424,9 @@ impl Slot {
                 self.active = None;
             }
         } else if let Some(a) = audio {
-            ui.monospace(timestamp(a.end()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.monospace(timestamp(a.end()))
+            });
         } else if self.job.is_some() {
             ui.spinner();
         }
@@ -1187,6 +1189,7 @@ impl App {
         }
     }
     fn offset_row(&mut self, ui: &mut Ui) {
+        const VALUE: f32 = 124.;
         // Cada par mide lo mismo a ambos lados del valor.
         let steps = [
             (1., "1", 36.),
@@ -1196,21 +1199,31 @@ impl App {
         ];
         line(ui, |ui| {
             ui.strong("Offset B");
+            let zero = Button::new("0");
+            if fixed(ui, 30., zero)
+                .on_hover_text("Vuelve a 0 ms")
+                .clicked()
+            {
+                self.offset = 0.;
+            }
+            // El valor queda bajo la línea central de los carriles.
+            let gap = ui.spacing().item_spacing.x;
+            let half = VALUE / 2. + steps.iter().map(|s| s.2 + gap).sum::<f32>();
+            let side = ui.max_rect().center().x - half;
+            ui.add_space((side - ui.cursor().left()).max(0.));
             for (step, name, width) in steps.iter().rev() {
                 if fixed(ui, *width, Button::new(format!("−{name}"))).clicked() {
                     self.offset -= step;
                 }
             }
             let value = DragValue::new(&mut self.offset).speed(1.).max_decimals(3);
-            fixed(ui, 124., value.suffix(" ms"));
+            fixed(ui, VALUE, value.suffix(" ms"));
             for (step, name, width) in steps {
                 if fixed(ui, width, Button::new(format!("+{name}"))).clicked() {
                     self.offset += step;
                 }
             }
-            if fixed(ui, 30., Button::new("0")).clicked() {
-                self.offset = 0.;
-            }
+            ui.add_space((ui.available_width() - 100.).max(0.));
             cell(ui, 100., |ui| {
                 ComboBox::from_id_salt("fps")
                     .width(100.)
@@ -1357,7 +1370,9 @@ impl App {
     fn results(&mut self, ui: &mut Ui) {
         let size = vec2(ui.available_width(), RESULTS);
         area(ui, size, Layout::left_to_right(Align::Min), |ui| {
-            column(ui, vec2(430., RESULTS), |ui| self.point_list(ui));
+            // Mitad y mitad, salvo que no quepa la fila de un punto.
+            let half = (ui.available_width() / 2.).max(430.);
+            column(ui, vec2(half, RESULTS), |ui| self.point_list(ui));
             let rest = vec2(ui.available_width(), RESULTS);
             column(ui, rest, |ui| self.offset_results(ui));
         });
@@ -1415,10 +1430,14 @@ impl App {
                 "sin cambio"
             };
             let s = format!("Offset: {:+.2} ms ({action})", self.offset);
-            cell(ui, 250., |ui| brief(ui, RichText::new(s).color(GOLD)));
-            if ui.button("Copiar offset").clicked() {
-                ui.ctx().copy_text(format!("{:.3}", self.offset))
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Copiar offset").clicked() {
+                    ui.ctx().copy_text(format!("{:.3}", self.offset))
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    brief(ui, RichText::new(s).color(GOLD))
+                });
+            });
         });
         let size = vec2(ui.available_width(), VERDICT);
         let model = column(ui, size, |ui| {
@@ -1563,14 +1582,18 @@ impl App {
                     }
                     let fps = self.slots[0].info.video.as_ref().map_or(0., |v| v.fps());
                     line(ui, |ui| {
-                        for (label, dir) in [("« 1 fot.", -1.), ("1 fot. »", 1.)] {
-                            if ui.add_enabled(fps > 0., Button::new(label)).clicked() {
-                                self.center += dir / fps;
-                                self.limit_pan();
-                                self.confidence = None;
-                                ui.ctx().request_repaint();
+                        let gap = ui.spacing().item_spacing.x;
+                        ui.add_space((ui.available_width() - 2. * 72. - gap) / 2.);
+                        ui.add_enabled_ui(fps > 0., |ui| {
+                            for (label, dir) in [("« 1 fot.", -1.), ("1 fot. »", 1.)] {
+                                if fixed(ui, 72., Button::new(label)).clicked() {
+                                    self.center += dir / fps;
+                                    self.limit_pan();
+                                    self.confidence = None;
+                                    ui.ctx().request_repaint();
+                                }
                             }
-                        }
+                        });
                     });
                     ui.separator();
                     let available = self.slots[1].info.video.is_some();
