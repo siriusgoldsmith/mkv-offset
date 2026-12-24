@@ -36,6 +36,7 @@ impl App {
             && e.tracks == self.slots.each_ref().map(|s| s.index)
             && e.subs == self.slots.each_ref().map(|s| s.sub)
             && e.cuts.as_ref() == self.cut_text()
+            && e.film.as_ref() == self.saved_film()
     }
     /// Se llama en cada cuadro. `now` guarda sin esperar a que el offset se asiente.
     pub(super) fn sync_memory(&mut self, now: bool) {
@@ -99,6 +100,7 @@ impl App {
             offset: self.offset,
             points: self.points.clone(),
             cuts: self.cut_text().cloned(),
+            film: self.saved_film().cloned(),
         };
         let store = self.recall.store.as_ref().unwrap();
         if e.offset == 0. && e.points.is_empty() {
@@ -133,7 +135,7 @@ impl App {
         self.offset = e.offset;
         self.history.commit(self.offset);
         self.confidence = None;
-        self.put_back(e.points.clone(), e.cuts.clone());
+        self.put_back(e.points.clone(), e.cuts.clone(), e.film.clone());
         let n = match e.points.len() {
             0 => String::new(),
             1 => " y 1 punto".into(),
@@ -166,8 +168,14 @@ impl App {
             self.discard_recovered();
         }
     }
-    fn put_back(&mut self, points: Vec<crate::memory::Point>, cuts: Option<String>) {
+    fn put_back(
+        &mut self,
+        points: Vec<crate::memory::Point>,
+        cuts: Option<String>,
+        film: Option<crate::memory::Film>,
+    ) {
         self.points = points;
+        self.restore_film(film);
         if self.sub_mode() {
             self.comparison.cuts = cuts;
         } else {
@@ -179,7 +187,7 @@ impl App {
         if self.points.is_empty()
             && let Some(e) = self.recall.discarded.take_if(|e| e.offset == self.offset)
         {
-            self.put_back(e.points, e.cuts);
+            self.put_back(e.points, e.cuts, e.film);
         }
     }
     fn discard_recovered(&mut self) {
@@ -187,6 +195,7 @@ impl App {
             offset: self.offset,
             points: self.points.clone(),
             cuts: self.cut_text().cloned(),
+            film: self.saved_film().cloned(),
             ..e
         });
         self.history.commit(self.offset);
@@ -285,6 +294,34 @@ mod tests {
         settle(&mut app);
         assert_eq!(app.offset, 0.);
         assert!(app.recall.notice.is_none());
+    }
+    #[test]
+    fn recuerda_si_el_veredicto_era_dudoso() {
+        let dir = Dir::new("veredicto");
+        let film = crate::memory::Film {
+            kind: crate::memory::Kind::Fixed,
+            sure: false,
+            offset: Some(500.),
+            text: "Parece offset fijo".into(),
+        };
+        {
+            let mut app = open(&dir);
+            settle(&mut app);
+            app.offset = 500.;
+            app.history.commit(500.);
+            app.points = [20., 40., 60.].map(|t| (t, 500., Some(0.9))).to_vec();
+            app.restore_film(Some(film.clone()));
+            app.sync_memory(true);
+        }
+        let mut app = open(&dir);
+        settle(&mut app);
+        assert_eq!((app.offset, app.sweep_verdict()), (500., Some(&film)));
+        assert!(app.verdict().doubts[0].contains("no es segura"));
+        // Descartar se lo lleva y deshacerlo lo devuelve.
+        app.discard_recovered();
+        assert!(app.sweep_verdict().is_none());
+        app.step_history(true);
+        assert_eq!(app.sweep_verdict(), Some(&film));
     }
     #[test]
     fn recupera_subtitulos_y_respeta_cambios() {

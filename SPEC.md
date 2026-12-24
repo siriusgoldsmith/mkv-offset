@@ -140,7 +140,7 @@ Debe compartir exactamente el mismo código de `probe`/`decode`/`spectrogram`/`a
 
 - `memory.rs`: `%LOCALAPPDATA%\mkv-offset\mediciones.json`, `{"version":1,"pares":[…]}`, del más reciente al más antiguo, máximo 200. Clave: ruta absoluta en minúsculas, tamaño y fecha en ms de ambos archivos.
 - Un hilo lee y escribe en orden. Escritura en un temporal de la misma carpeta, `sync_all` y renombrado. Leer, cambiar y escribir va dentro de un bloqueo (`mediciones.lock`), para que dos ventanas no se pisen. Si el archivo existe pero no se puede leer, no se escribe. JSON dañado: se aparta. Entrada ilegible: se salta.
-- `recall.rs`: consulta una vez por par abierto, no al cambiar de pista. No pisa una medición ya empezada. Guarda cuando el offset se asienta, antes de abrir otro archivo y al cerrar, aunque la consulta no haya respondido. Deshacer un Descartar devuelve también los puntos; los demás pasos del historial son solo del offset. Offset 0 sin puntos no se guarda y, si había algo recuperado, lo borra.
+- `recall.rs`: consulta una vez por par abierto, no al cambiar de pista. No pisa una medición ya empezada. Guarda cuando el offset se asienta, antes de abrir otro archivo y al cerrar, aunque la consulta no haya respondido. Deshacer un Descartar devuelve también los puntos; los pasos de Medir toda la película también llevan sus puntos y su veredicto (`film`), que se guarda con ellos; los demás son solo del offset. Offset 0 sin puntos no se guarda y, si había algo recuperado, lo borra.
 - Lo recuperado no inicia una búsqueda de cortes por su cuenta: muestra el aviso guardado o un botón.
 
 ## Doblajes

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     cuts::Outcome,
-    memory::Point,
+    memory::{Film, Point},
     survey::{self, Control, Report, Verdict},
 };
 use std::{
@@ -58,20 +58,11 @@ impl Drop for Job {
         self.control.stop();
     }
 }
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Kind {
-    Fixed,
-    Speed,
-    Cuts,
-    Unclear,
-}
+pub(super) use crate::memory::Kind;
 struct Note {
     // Puntos a los que corresponde. Si cambian, deja de mostrarse.
     points: Vec<Point>,
-    kind: Kind,
-    sure: bool,
-    color: Color32,
-    text: String,
+    film: Film,
 }
 /// Lo que una medición cambia además del offset.
 #[derive(Default)]
@@ -229,10 +220,12 @@ impl App {
     fn apply_sweep(&mut self, result: Result<Report>) {
         let fail = |text| Note {
             points: self.points.clone(),
-            kind: Kind::Unclear,
-            sure: false,
-            color: Color32::LIGHT_RED,
-            text,
+            film: Film {
+                kind: Kind::Failed,
+                sure: false,
+                offset: None,
+                text,
+            },
         };
         let report = match result {
             Ok(r) => r,
@@ -247,14 +240,12 @@ impl App {
             return;
         }
         let count = report.count();
-        let (mut offset, mut color) = (self.offset, GOLD);
+        let (mut offset, mut fixed) = (self.offset, None);
         let (kind, outcome) = match report.verdict {
             Verdict::Fixed(d) => {
                 offset = d;
+                fixed = Some(d);
                 self.confidence = None;
-                if report.sure {
-                    color = ACCENT;
-                }
                 (Kind::Fixed, None)
             }
             Verdict::Speed(f) => {
@@ -269,7 +260,6 @@ impl App {
             }
             Verdict::Cuts(s, rough) => (Kind::Cuts, Some(Outcome::Cuts(s, rough))),
             Verdict::Unclear(_) => {
-                color = Color32::LIGHT_RED;
                 // El porqué ya va en el veredicto: debajo no se repite.
                 let why = "No hay un solo offset que sirva para toda la película";
                 (Kind::Unclear, Some(Outcome::Unclear(why.into())))
@@ -282,10 +272,12 @@ impl App {
         }
         let note = Some(Note {
             points: points.clone(),
-            kind,
-            sure: report.sure,
-            color,
-            text,
+            film: Film {
+                kind,
+                sure: report.sure,
+                offset: fixed,
+                text,
+            },
         });
         let mut state = State {
             points,
@@ -350,15 +342,34 @@ impl App {
             .as_ref()
             .filter(|note| !self.sweep.busy() && !self.sub_mode() && note.points == self.points)
     }
-    /// Veredicto que corresponde a los puntos en pantalla y si es seguro.
-    pub(super) fn sweep_verdict(&self) -> Option<(Kind, bool)> {
-        self.sweep_note().map(|note| (note.kind, note.sure))
+    /// Veredicto que corresponde a los puntos en pantalla.
+    pub(super) fn sweep_verdict(&self) -> Option<&Film> {
+        self.sweep_note().map(|note| &note.film)
     }
     /// Muestra ese veredicto y dice cuál es.
     pub(super) fn sweep_results(&self, ui: &mut Ui) -> Option<Kind> {
-        let note = self.sweep_note()?;
-        ui.colored_label(note.color, &note.text);
-        Some(note.kind)
+        let film = self.sweep_verdict()?;
+        let color = match film.kind {
+            Kind::Fixed if film.sure => ACCENT,
+            Kind::Unclear | Kind::Failed => Color32::LIGHT_RED,
+            _ => GOLD,
+        };
+        ui.colored_label(color, &film.text);
+        Some(film.kind)
+    }
+    /// Veredicto que se recuerda junto con los puntos.
+    pub(super) fn saved_film(&self) -> Option<&Film> {
+        self.sweep
+            .note
+            .as_ref()
+            .filter(|n| n.points == self.points && n.film.kind != Kind::Failed)
+            .map(|n| &n.film)
+    }
+    pub(super) fn restore_film(&mut self, film: Option<Film>) {
+        self.sweep.note = film.map(|film| Note {
+            points: self.points.clone(),
+            film,
+        });
     }
 }
 
@@ -454,6 +465,10 @@ mod tests {
         let v = app.verdict();
         assert!(v.block.is_none() && v.doubts.is_empty(), "{v:?}");
         assert_eq!((v.sync.ms, v.sync.ratio), (500, None));
+        // Si después se mueve B, la medición ya no respalda lo que hay en pantalla.
+        app.offset = 535.;
+        let v = app.verdict();
+        assert!(!v.doubts.is_empty() || v.block.is_some(), "{v:?}");
         let mut app = ready();
         let mut r = fixed(500.);
         r.sure = false;
@@ -769,7 +784,7 @@ mod tests {
         println!("{b}: {:?} · bloques {:?}", start.elapsed(), read(&app));
         println!(
             "{} · {:?}",
-            app.sweep.note.as_ref().unwrap().text,
+            app.sweep.note.as_ref().unwrap().film.text,
             app.points
         );
         assert_eq!((app.center, app.span), view);

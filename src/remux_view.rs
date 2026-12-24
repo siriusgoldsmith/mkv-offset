@@ -187,8 +187,11 @@ impl App {
             crate::cuts::fitted(&self.points)
         };
         let film = self.sweep_verdict();
-        let fixed = matches!(film, Some((sweep::Kind::Fixed, _)));
-        // Con offset fijo en toda la película, este ajuste podría contradecirlo.
+        // Con offset fijo en toda la película, este ajuste podría contradecirlo. Si después se
+        // movió B, el veredicto ya no respalda el offset actual.
+        let fixed = film
+            .and_then(|f| f.offset)
+            .is_some_and(|d| (d - self.offset).abs() < 20.);
         let fit = drift_fit(&fitted).filter(|_| !fixed);
         let heard = self.creator.heard.as_ref().filter(|h| {
             h.offset == self.offset
@@ -204,7 +207,7 @@ impl App {
             fit,
             subs,
             whole: fixed || subs && heard.is_some_and(|h| h.whole),
-            unsure: film.is_some_and(|(_, sure)| !sure),
+            unsure: film.is_some_and(|f| !f.sure),
             measuring: self.sweep.busy(),
             cuts: self.comparison.cuts.is_some() || self.cuts.text().is_some(),
             searching: self.cuts.busy(),

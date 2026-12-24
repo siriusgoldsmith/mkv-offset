@@ -734,7 +734,10 @@ mod tests {
     // Ruido grave, como la voz o la música, con altibajos que cambian cada 0,3 s.
     fn noise(seconds: usize, mut seed: u32) -> Vec<i16> {
         let mut next = || {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            // Sin parecidos a distancia, que el método para doblajes sí reconoce.
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
             (seed >> 16) as i16 as f64
         };
         let (mut low, mut gain) = (0., 1.);
@@ -886,7 +889,7 @@ mod tests {
         );
         // Coincide a trozos de punta a punta: sirve, con la advertencia.
         let mut b = a.clone();
-        for (l, h) in [(45, 245), (305, 485)] {
+        for (l, h) in [(40, 245), (305, 490)] {
             b[l * 8000..h * 8000].copy_from_slice(&noise(h - l, 9));
         }
         let r = measure(a.clone(), b, 0.);

@@ -50,6 +50,26 @@ pub struct Entry {
     pub offset: f64,
     pub points: Vec<Point>,
     pub cuts: Option<String>,
+    #[serde(default)]
+    pub film: Option<Film>,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Fixed,
+    Speed,
+    Cuts,
+    Unclear,
+    /// No llegó a medir: los puntos son los de antes. No se guarda.
+    Failed,
+}
+/// Veredicto de «Medir toda la película» sobre los puntos guardados.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Film {
+    pub kind: Kind,
+    pub sure: bool,
+    /// El que se aplicó, si es fijo.
+    pub offset: Option<f64>,
+    pub text: String,
 }
 impl Entry {
     fn valid(&self) -> bool {
@@ -227,6 +247,12 @@ pub mod tests {
             offset: 2500.125,
             points: vec![(30., 2500., Some(0.9)), (900.5, 2501., None)],
             cuts: Some("El offset cambia".into()),
+            film: Some(Film {
+                kind: Kind::Fixed,
+                sure: false,
+                offset: Some(2500.125),
+                text: "Parece offset fijo".into(),
+            }),
         }
     }
     fn find(s: &Store, e: &Entry) -> Option<Entry> {
@@ -259,11 +285,16 @@ pub mod tests {
         assert_eq!(find(&s, &other), None);
         s.forget(entry(204).files);
         assert_eq!(find(&s, &entry(204)), None);
-        // Una entrada rara se salta. Las demás se conservan.
-        let good = serde_json::to_value(entry(7)).unwrap();
+        // Una entrada rara se salta. Las demás se conservan, también las de versiones sin `film`.
+        let mut good = serde_json::to_value(entry(7)).unwrap();
+        good.as_object_mut().unwrap().remove("film");
         let v = serde_json::json!({"pares":[{"files":3},good,{"offset":null}]});
         fs::write(&file, v.to_string()).unwrap();
-        assert_eq!(find(&s, &entry(7)), Some(entry(7)));
+        let old = Entry {
+            film: None,
+            ..entry(7)
+        };
+        assert_eq!(find(&s, &entry(7)), Some(old));
         // Un archivo cortado a la mitad se aparta y se empieza de nuevo.
         fs::write(&file, &v.to_string()[..40]).unwrap();
         assert_eq!(find(&s, &entry(7)), None);

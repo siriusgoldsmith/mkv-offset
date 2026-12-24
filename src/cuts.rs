@@ -206,7 +206,6 @@ impl<'a> Finder<'a> {
         depth: usize,
         out: &mut Vec<Change>,
     ) -> Found {
-        let ends = (lo.0, hi.0);
         let long = (hi.1 - lo.1) / 1000. > WINDOW && self.outside(&mut lo, &mut hi)?;
         while !long && hi.0 - lo.0 > FINE {
             let range = (hi.1 - lo.1).abs() / 2000. + 2.;
@@ -269,10 +268,11 @@ impl<'a> Finder<'a> {
         }
         let skip = if long { (hi.1 - lo.1) / 1000. } else { 0. };
         hi.0 -= skip;
-        // La ventana ve a media distancia, así que el corte puede estar algo afuera.
+        // La ventana ve a media distancia, así que el corte puede estar algo afuera, también
+        // de los puntos de partida.
         let area = (
-            (lo.0 - WINDOW / 2.).max(ends.0),
-            (hi.0 + WINDOW / 2.).min(ends.1 - skip),
+            (lo.0 - WINDOW / 2.).max(self.audio[0].start),
+            (hi.0 + WINDOW / 2.).min(self.audio[0].end() - skip),
         );
         let middle = (lo.0 + hi.0) / 2.;
         let t = match self.locate(area, lo.1, hi.1, skip)? {
@@ -293,8 +293,9 @@ impl<'a> Finder<'a> {
     // por fuera, en el tiempo de B. false: hay algo más que esa escena, o no está claro.
     fn outside(&mut self, lo: &mut (f64, f64, f64), hi: &mut (f64, f64, f64)) -> Result<bool> {
         let extra = (hi.1 - lo.1) / 1000.;
-        // Sin esa escena queda lo que avanza B entre los dos puntos: nunca hacia atrás.
-        if hi.0 - lo.0 <= extra {
+        // Sin esa escena queda lo que avanza B entre los dos puntos: nunca hacia atrás. Pero
+        // cada punto puede caer hasta media ventana dentro de ella y aun así reconocer su lado.
+        if hi.0 - lo.0 <= extra - WINDOW {
             return Ok(false);
         }
         self.total += steps(hi.0 - lo.0 - extra);
@@ -562,6 +563,9 @@ mod tests {
         };
         println!("{s:?} {calls}");
         assert!(s.len() == 2 && (s[0].to - 400.).abs() <= 1.);
+        // Los dos puntos caen dentro de la escena que falta, cerca de sus bordes.
+        let (out, _) = search(&a, &b, &[(408., 0., good), (570., 180_000., good)]);
+        assert!(matches!(out, Outcome::Cuts(s, _) if s.len() == 2 && (s[0].to - 400.).abs() <= 1.));
         // Al revés: B trae la escena de más.
         let (out, _) = search(&b, &a, &[(100., 0., good), (650., -180_000., good)]);
         assert!(matches!(out, Outcome::Cuts(s, _) if s.len() == 2 && (s[0].to - 400.).abs() <= 1.));

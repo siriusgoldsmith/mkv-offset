@@ -120,7 +120,7 @@ Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo
 
 Si coinciden menos de 5 puntos o la mitad o menos, o no coincide un extremo de la película, el resultado empieza con «Parece» o avisa «Solo 4 de 10 puntos coinciden»: compruébalo a oído. En un video de menos de dos minutos y medio siempre avisa. Un corte dentro del último 12 % puede pasar inadvertido.
 
-Los puntos medidos reemplazan a los que hubiera. **Ctrl+Z** devuelve de una vez el offset y los puntos anteriores, también los que fijaste a mano. Si no se pudo medir, o si pulsas **Cancelar**, todo queda como estaba. Puedes seguir navegando y escuchando: lo que miras se lee primero. Cambiar de archivo o de pista detiene la medición.
+Los puntos medidos reemplazan a los que hubiera. **Ctrl+Z** devuelve de una vez el offset y los puntos anteriores, también los que fijaste a mano. Si casi ningún punto es fiable, o si pulsas **Cancelar**, todo queda como estaba. Al reabrir el mismo par vuelve también el veredicto. Puedes seguir navegando y escuchando: lo que miras se lee primero. Cambiar de archivo o de pista detiene la medición.
 
 El botón no aparece con un subtítulo en B: ahí **Auto-alinear** contra un subtítulo de A ya usa la pista completa. Contra la voz de A no se ofrece, porque su error (~±150 ms) no permite distinguir un corte pequeño.
 
