@@ -62,7 +62,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
   `TID 1 · eng · truehd 7.1 48 kHz · "Título" (default)`. Cambiar de pista vuelve a decodificar.
   También aceptar argumentos: `mkv-offset A.mkv B.mkv`.
 - Vista inicial configurable de 45 s. Con hasta 180 s visibles se solicitan los bloques pendientes de A y de B en t_A − offset. Ir a vuelve a una vista corta. Para vistas mayores se ofrece Analizar vista o Analizar todo. Las franjas identifican audio pendiente.
-- Una decodificación de análisis simultánea por ruta. En cada cuadro se recalculan las prioridades en orden de autoalineado, vista actual, vista solicitada y barrido completo cancelable. Mostrar el intervalo activo y avance por pista. Cambiar archivo o pista cancela el proceso anterior.
+- Una decodificación de análisis simultánea por ruta. En cada cuadro se recalculan las prioridades en orden de autoalineado, vista actual, vista solicitada y barrido completo cancelable. Mostrar el avance por pista y, al pasar el puntero, el intervalo activo. Cambiar archivo o pista cancela el proceso anterior.
 - Antes de alinear, pedir la ventana de A y la de B centrada según el desfase, ampliada por el rango, las relaciones de velocidad, interpolación y margen fino. Si faltan bloques, devolver error antes de correlacionar.
 - Área principal: **dos carriles de audio apilados** (A arriba, B abajo) con reglas independientes hh:mm:ss.mmm encima de cada carril. B se dibuja desplazado por el offset actual (el evento de B en `t_B` aparece en
   `t_B + offset`).
@@ -89,11 +89,21 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
     B elegida; nota de que el mismo valor sirve para cualquier pista de B (audios y subtítulos).
   - `ffmpeg -itsoffset <d en s> -i B.mkv`.
 
+### Disposición
+
+- Ningún control cambia de lugar ni de tamaño por un cambio de estado. Medidas y celdas fijas en `layout.rs`; lo que no cabe se trunca y se lee completo al pasar el puntero.
+- Ventana mínima 1100×680. La columna izquierda tiene 10 px de margen y filas de hasta 840 px; el panel de video le deja siempre ese ancho.
+- De arriba abajo: A y B (mismas columnas; la última es el estado: duración, avance o error), vista, análisis, línea de tiempo, reproducción, offset (botones simétricos alrededor del valor), medición, avisos, resultados y Crear MKV. La línea de tiempo toma el alto que sobra (mínimo 176 px); lo de abajo mide siempre lo mismo.
+- Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
+- El video reserva un recuadro con su proporción (16:9 si no hay) y dos líneas debajo. Sin imagen, el aviso va dentro del recuadro.
+- La ventana Crear MKV mide 680×440, menos si no cabe, con el pie siempre abajo.
+- `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados.
+
 ### Vistas de los carriles
 
 El selector **Vista** y la tecla **V** sin foco cambian ambos carriles en orden Espectrograma, Onda y Transitorios. Todos conservan las franjas de análisis pendiente y las mismas interacciones. Espectrograma es la vista inicial y mantiene la paleta magma y la onda para ventanas menores de 3 s.
 
-- Onda usa extremos tenues y RMS intenso por píxel. Solo aquí se elige entre dB (inicial, simétrico desde −60 dBFS en el centro hasta 0 dBFS en los bordes) y Lineal. Con hasta cuatro muestras por píxel se conectan las muestras.
+- Onda usa extremos tenues y RMS intenso por píxel. Solo aquí se activa la elección entre dB (inicial, simétrico desde −60 dBFS en el centro hasta 0 dBFS en los bordes) y Lineal. Con hasta cuatro muestras por píxel se conectan las muestras.
 - Transitorios suma los incrementos positivos de las 128 bandas u8 entre columnas consecutivas de 10 ms. Sin vecino anterior, la primera columna vale cero. Al completarse la pareja se actualiza el borde. Se dibujan barras con el máximo por píxel dividido por el máximo visible analizado del carril, con denominador mínimo de 512.
 - En ambas vistas nuevas, **Superponer** añade el contorno semitransparente del otro carril. A usa ACCENT y B usa GOLD. En el tiempo T de A se consulta B en T − offset_ms/1000.
 - El hilo de análisis resume cada grupo de 80 muestras y construye una pirámide ×4 de mínimos, máximos, sumas de cuadrados y máximos de flujo. El RMS se calcula al final con el número real de muestras. Los extremos parciales se consultan en PCM.

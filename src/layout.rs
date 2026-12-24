@@ -1,0 +1,139 @@
+// Medidas y celdas de la ventana. Ninguna medida depende del estado: así los controles no
+// cambian de lugar.
+use super::*;
+
+pub(super) const ROW: f32 = 22.;
+pub(super) const GAP: f32 = 4.;
+pub(super) const MARGIN: f32 = 10.;
+pub(super) const VERDICT: f32 = 62.;
+pub(super) const RESULTS: f32 = 3. * ROW + VERDICT + NOTE + 4. * GAP;
+// Bajo la línea de tiempo: cinco filas, dos separadores y los resultados.
+pub(super) const BOTTOM: f32 = 5. * ROW + 2. * LINE + RESULTS + 8. * GAP;
+pub(super) const LINE: f32 = 6.;
+const NOTE: f32 = 16.;
+
+/// Zona de tamaño fijo: lo que haya dentro no mueve a los vecinos.
+pub(super) fn area<R>(
+    ui: &mut Ui,
+    size: Vec2,
+    layout: Layout,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(layout));
+    child.shrink_clip_rect(rect.expand(2.));
+    add(&mut child)
+}
+pub(super) fn cell<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(width, ui.available_height());
+    area(ui, size, Layout::left_to_right(Align::Center), add)
+}
+pub(super) fn line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(ui.available_width(), ROW);
+    area(ui, size, Layout::left_to_right(Align::Center), |ui| {
+        ui.spacing_mut().interact_size.y = ROW - 2.;
+        add(ui)
+    })
+}
+pub(super) fn column<R>(ui: &mut Ui, size: Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
+    area(ui, size, Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = GAP;
+        add(ui)
+    })
+}
+/// Botón o campo que mide siempre lo mismo, diga lo que diga.
+pub(super) fn fixed(ui: &mut Ui, width: f32, widget: impl Widget) -> Response {
+    let size = vec2(width, ui.spacing().interact_size.y);
+    let layout = Layout::centered_and_justified(Direction::LeftToRight);
+    area(ui, size, layout, |ui| ui.add(widget))
+}
+/// Texto de una línea. Si no cabe, egui muestra el completo al pasar el puntero.
+pub(super) fn brief(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
+    ui.add(Label::new(text).truncate())
+}
+/// Barra de avance con el texto recortado a su ancho.
+pub(super) fn bar(ui: &mut Ui, bar: ProgressBar, width: f32, text: &str) -> Response {
+    let r = ui.add(bar.desired_width(width));
+    let wrap = Some(TextWrapMode::Truncate);
+    let g = WidgetText::from(text).into_galley(ui, wrap, width - 12., TextStyle::Body);
+    let pos = r.rect.center() - g.size() / 2.;
+    ui.painter().galley(pos, g, Color32::WHITE);
+    r.on_hover_text(text)
+}
+pub(super) fn rule(ui: &mut Ui) {
+    ui.add(Separator::default().spacing(LINE));
+}
+/// Nota y comandos con Copiar, siempre a la misma altura.
+pub(super) fn command_list(ui: &mut Ui, note: &str, commands: Vec<String>) {
+    let size = vec2(ui.available_width(), NOTE);
+    area(ui, size, Layout::left_to_right(Align::Center), |ui| {
+        brief(ui, RichText::new(note).small())
+    });
+    for cmd in commands {
+        line(ui, |ui| {
+            if ui.button("Copiar").clicked() {
+                ui.ctx().copy_text(cmd.clone())
+            }
+            brief(ui, RichText::new(cmd).monospace())
+        });
+    }
+}
+pub(super) fn outside(first: f64, last: f64) -> String {
+    let (first, last) = (timestamp(first), timestamp(last));
+    format!("Fuera del video ({first} – {last})")
+}
+/// Recuadro con la proporción del video, haya imagen o no, y dos líneas fijas debajo.
+/// Sin imagen, el aviso va dentro. Devuelve dónde quedó la imagen.
+pub(super) fn picture(
+    ui: &mut Ui,
+    video: Option<&crate::probe::Video>,
+    image: Option<(TextureId, f64)>,
+    color: Color32,
+    note: &str,
+) -> Option<Rect> {
+    let ratio = video
+        .map(|v| {
+            let (n, d) = v.sample_aspect_ratio;
+            v.width as f32 * n as f32 / (v.height as f32 * d as f32)
+        })
+        .filter(|r| r.is_finite() && *r > 0.)
+        .unwrap_or(16. / 9.);
+    let width = ui.available_width();
+    let (rect, r) = ui.allocate_exact_size(vec2(width, width / ratio), Sense::hover());
+    let p = ui.painter_at(rect);
+    if let Some((id, _)) = image {
+        let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
+        p.image(id, rect, uv, Color32::WHITE);
+    } else {
+        p.rect_filled(rect, 3., Color32::from_rgb(13, 14, 21));
+        let font = FontId::proportional(14.);
+        let mut job =
+            eframe::egui::text::LayoutJob::simple(note.to_owned(), font, color, width - 16.);
+        job.halign = Align::Center;
+        let g = p.layout_job(job);
+        p.galley(rect.center() - vec2(0., g.size().y / 2.), g, color);
+        if !note.is_empty() {
+            r.on_hover_text(note);
+        }
+    }
+    line(ui, |ui| {
+        if let (Some(v), Some((_, pts))) = (video, image) {
+            let fps = v.fps();
+            let mut caption = timestamp(pts);
+            if fps > 0. {
+                let n = ((pts - v.start_time) * fps).round() as i64;
+                caption.push_str(&format!(" · fot. ≈ {n}"));
+            }
+            brief(ui, RichText::new(caption).monospace()).on_hover_text(format!(
+                "#{} · {} · {}×{} · {:.3} fps",
+                v.index, v.codec, v.width, v.height, fps
+            ));
+        }
+    });
+    line(ui, |ui| {
+        if image.is_some() {
+            brief(ui, RichText::new(note).color(color));
+        }
+    });
+    image.map(|_| rect)
+}

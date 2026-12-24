@@ -24,13 +24,18 @@ impl View {
         ] {
             ui.selectable_value(&mut self.mode, mode, name);
         }
-        if self.mode == Mode::Wave {
-            ui.selectable_value(&mut self.linear, false, "dB");
-            ui.selectable_value(&mut self.linear, true, "Lineal");
+        // Siempre están: lo que no corresponde a la vista solo se desactiva.
+        let wave = self.mode == Mode::Wave;
+        for (linear, name) in [(false, "dB"), (true, "Lineal")] {
+            let button = Button::selectable(wave && self.linear == linear, name);
+            if ui.add_enabled(wave, button).clicked() {
+                self.linear = linear;
+            }
         }
-        if subs || self.mode != Mode::Spectrum {
-            ui.checkbox(&mut self.overlay, "Superponer");
-        }
+        ui.add_enabled(
+            subs || self.mode != Mode::Spectrum,
+            Checkbox::new(&mut self.overlay, "Superponer"),
+        );
     }
     pub fn next(&mut self) {
         self.mode = match self.mode {

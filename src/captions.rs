@@ -79,12 +79,8 @@ impl<T> Job<T> {
     }
     fn show(&self, ui: &mut Ui, name: &str) {
         let n = self.progress.percent.load(Relaxed).min(100);
-        ui.add(
-            ProgressBar::new(n as f32 / 100.)
-                .desired_width(145.)
-                .animate(true)
-                .text(format!("{name} {n} %")),
-        );
+        let part = ProgressBar::new(n as f32 / 100.).animate(true);
+        bar(ui, part, 145., &format!("{name} {n} %"));
     }
 }
 
@@ -151,6 +147,10 @@ impl Captions {
     pub(super) fn loading(&self) -> bool {
         self.job.is_some()
     }
+    /// Hay algo que decir en la celda de estado.
+    pub(super) fn pending(&self) -> bool {
+        self.loading() || !self.error.is_empty()
+    }
 }
 impl Slot {
     pub(super) fn duration(&self) -> f64 {
@@ -202,49 +202,59 @@ impl Slot {
         } else {
             audio
         };
+        // «Comparar con» comparte la celda, mitad y mitad.
+        let both = i == 0 && compare && !self.info.subs.is_empty();
+        let gap = ui.spacing().item_spacing.x;
+        let width = if both {
+            (ui.available_width() - gap) / 2.
+        } else {
+            ui.available_width()
+        };
+        let combo = |ui: &mut Ui, salt: &str, text: &str, add: &mut dyn FnMut(&mut Ui)| {
+            cell(ui, width, |ui| {
+                ComboBox::from_id_salt((salt, i))
+                    .selected_text(text)
+                    .width(width)
+                    .truncate()
+                    .show_ui(ui, add)
+                    .response
+                    .on_hover_text(text)
+            });
+        };
         if let Some(text) = selected {
-            ComboBox::from_id_salt(i)
-                .selected_text(text)
-                .width(345.)
-                .show_ui(ui, |ui| {
-                    if mixed && !self.info.tracks.is_empty() {
-                        ui.strong("Audio");
-                    }
-                    for t in &self.info.tracks {
-                        if ui
-                            .selectable_label(
-                                (!mixed || sub.is_none()) && index == t.index,
-                                label(t),
-                            )
-                            .clicked()
-                        {
-                            index = t.index;
-                            if mixed {
-                                sub = None;
-                            }
+            combo(ui, "pista", &text, &mut |ui| {
+                if mixed && !self.info.tracks.is_empty() {
+                    ui.strong("Audio");
+                }
+                for t in &self.info.tracks {
+                    if ui
+                        .selectable_label((!mixed || sub.is_none()) && index == t.index, label(t))
+                        .clicked()
+                    {
+                        index = t.index;
+                        if mixed {
+                            sub = None;
                         }
                     }
-                    if mixed {
-                        ui.separator();
-                        ui.strong("Subtítulos");
-                        choices(ui, &self.info.subs, &mut sub);
-                    }
-                });
-        }
-        if i == 0 && compare && !self.info.subs.is_empty() {
-            ui.label("Comparar con");
-            let voice = "Audio de A (voz)";
-            ComboBox::from_id_salt("comparar")
-                .selected_text(
-                    sub.map_or_else(|| voice.to_owned(), |k| sub_label(&self.info.subs[k])),
-                )
-                .width(285.)
-                .show_ui(ui, |ui| {
-                    ui.add_enabled_ui(!self.info.tracks.is_empty(), |ui| {
-                        ui.selectable_value(&mut sub, None, voice);
-                    });
+                }
+                if mixed {
+                    ui.separator();
+                    ui.strong("Subtítulos");
                     choices(ui, &self.info.subs, &mut sub);
+                }
+            });
+        } else if both {
+            cell(ui, width, |ui| ui.weak("Sin audio"));
+        }
+        if both {
+            let voice = "Audio de A (voz)";
+            let now = sub.map_or_else(|| voice.to_owned(), |k| sub_label(&self.info.subs[k]));
+            combo(ui, "comparar", &format!("Comparar con: {now}"), &mut |ui| {
+                ui.add_enabled_ui(!self.info.tracks.is_empty(), |ui| {
+                    ui.selectable_value(&mut sub, None, voice);
                 });
+                choices(ui, &self.info.subs, &mut sub);
+            });
         }
         if i == 1 && self.sub.is_some() && sub.is_none() {
             if index != self.index || self.audio.is_none() {
@@ -257,16 +267,22 @@ impl Slot {
         } else if self.sub != sub {
             self.select_sub(sub);
         }
+        None
+    }
+    pub(super) fn caption_state(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.captions.job {
             j.show(ui, "Subtítulos");
+            return;
         }
-        if !self.captions.error.is_empty() {
-            ui.colored_label(Color32::LIGHT_RED, &self.captions.error);
-            if ui.button("Reintentar subtítulos").clicked() {
-                self.select_sub(self.sub);
-            }
+        let retry = ui
+            .button("Reintentar")
+            .on_hover_text("Reintentar subtítulos")
+            .clicked();
+        let error = RichText::new(&self.captions.error);
+        brief(ui, error.color(Color32::LIGHT_RED));
+        if retry {
+            self.select_sub(self.sub);
         }
-        None
     }
     pub(super) fn restore_audio(&mut self, index: usize) {
         self.progress.stop();
@@ -402,8 +418,8 @@ fn choices(ui: &mut Ui, subs: &[Sub], selected: &mut Option<usize>) {
 
 pub(super) struct Comparison {
     job: Option<Job<Measure>>,
-    window: f64,
-    range: f64,
+    pub(super) window: f64,
+    pub(super) range: f64,
     pub(super) cuts: Option<String>,
 }
 impl Default for Comparison {
@@ -481,48 +497,28 @@ impl App {
             self.ready() && self.pending.is_none() && self.preparing.is_none()
         }
     }
-    pub(super) fn caption_controls(&mut self, ui: &mut Ui) {
+    pub(super) fn can_align(&self) -> bool {
         let a = &self.slots[0];
-        let voice = a.sub.is_none();
-        if voice {
-            ui.label("Ventana");
-            ui.add(
-                DragValue::new(&mut self.comparison.window)
-                    .range(1.0..=3600.)
-                    .suffix(" s"),
-            );
-            ui.label("Rango ±");
-            ui.add(
-                DragValue::new(&mut self.comparison.range)
-                    .range(0.01..=300.)
-                    .suffix(" s"),
-            );
-        }
-        let ready = if voice {
-            a.info.tracks.get(a.index).is_some()
-        } else {
-            a.cues.is_some()
+        let ready = match (self.sub_mode(), a.sub) {
+            (false, _) => true,
+            (true, None) => a.info.tracks.get(a.index).is_some(),
+            (true, Some(_)) => a.cues.is_some(),
         };
-        if ui
-            .add_enabled(
-                ready && self.can_mark(),
-                Button::new(RichText::new("Auto-alinear").color(Color32::BLACK)).fill(ACCENT),
-            )
-            .clicked()
-        {
-            self.start_measure();
-        }
+        ready && self.can_mark()
+    }
+    /// Final de la fila de medición cuando B es un subtítulo.
+    pub(super) fn comparison_state(&mut self, ui: &mut Ui) {
         if let Some(job) = &self.comparison.job {
             job.show(ui, "Alineando");
             if ui.button("Cancelar").clicked() {
                 self.comparison.job = None;
             }
-        }
-        if voice {
-            ui.small("contra la voz, la precisión es de ~±150 ms: afina a oído o compara con un subtítulo de A");
+        } else if self.slots[0].sub.is_none() {
+            let note = "contra la voz, la precisión es de ~±150 ms: afina a oído o compara con un subtítulo de A";
+            brief(ui, RichText::new(note).small());
         }
     }
-    fn start_measure(&mut self) {
+    pub(super) fn start_measure(&mut self) {
         let [a, b] = &self.slots;
         let cues = b.cues.clone().unwrap();
         let reference = a.cues.clone();
@@ -640,26 +636,19 @@ fn commands(path: &str, tid: usize, charset: Option<&str>, d: f64, factor: &str)
 }
 impl Slot {
     pub(super) fn caption_results(&self, ui: &mut Ui, index: usize, d: f64, factor: &str) {
-        ui.small(if factor.is_empty() {
+        let note = if factor.is_empty() {
             "Aplica el offset a la pista de subtítulos de B."
         } else {
             "La razón de velocidad ajusta los tiempos del subtítulo de B."
-        });
-        for cmd in commands(
+        };
+        let list = commands(
             &self.path.to_string_lossy(),
             self.info.subs[index].tid,
             self.cues.as_ref().and_then(|c| c.charset),
             d,
             factor,
-        ) {
-            ui.horizontal(|ui| {
-                if ui.button("Copiar").clicked() {
-                    ui.ctx().copy_text(cmd.clone());
-                }
-                ui.add(Label::new(RichText::new(&cmd).monospace()).truncate())
-                    .on_hover_text(cmd);
-            });
-        }
+        );
+        command_list(ui, note, list);
     }
 }
 

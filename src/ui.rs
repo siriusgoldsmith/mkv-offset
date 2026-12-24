@@ -73,6 +73,9 @@ fn label(t: &Track) -> String {
     text
 }
 
+#[path = "layout.rs"]
+mod layout;
+use layout::*;
 #[path = "captions.rs"]
 mod captions;
 use crate::subs::Cues;
@@ -330,10 +333,17 @@ impl Slot {
         });
     }
     fn row(&mut self, ui: &mut Ui, i: usize, compare: bool) -> (Rect, bool, bool) {
+        // A y B usan las mismas medidas: las columnas quedan alineadas.
+        const NAME: f32 = 84.;
+        const OPEN: f32 = 58.;
+        const STATE: f32 = 200.;
         let old = self.sub;
         let mut change = None;
-        let rect = ui
-            .horizontal_wrapped(|ui| {
+        let rect = line(ui, |ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let rest = (ui.available_width() - NAME - OPEN - STATE - 4. * gap).max(0.);
+            let (file, picker) = (rest * 0.4, rest * 0.6);
+            cell(ui, NAME, |ui| {
                 ui.colored_label(
                     if i == 0 { ACCENT } else { GOLD },
                     if i == 0 {
@@ -341,74 +351,83 @@ impl Slot {
                     } else {
                         "B   A alinear"
                     },
-                );
-                if ui.button("Abrir…").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter(
-                            if i == 0 {
-                                "Matroska"
-                            } else {
-                                "Matroska y subtítulos"
-                            },
-                            captions::extensions(i),
-                        )
-                        .pick_file()
-                {
-                    change = Some((path, None))
-                }
-                ui.add(
-                    Label::new(self.path.file_name().unwrap_or_default().to_string_lossy())
-                        .truncate(),
                 )
-                .on_hover_text(self.path.display().to_string());
-                if let Some(index) = self.track_picker(ui, i, compare) {
+            });
+            if fixed(ui, OPEN, Button::new("Abrir…")).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter(
+                        if i == 0 {
+                            "Matroska"
+                        } else {
+                            "Matroska y subtítulos"
+                        },
+                        captions::extensions(i),
+                    )
+                    .pick_file()
+            {
+                change = Some((path, None))
+            }
+            cell(ui, file, |ui| {
+                let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+                let name = Label::new(name).truncate().show_tooltip_when_elided(false);
+                ui.add(name).on_hover_text(self.path.display().to_string())
+            });
+            // Sin pistas no hay selector: el error puede usar su espacio.
+            if !self.error.is_empty() && self.info.tracks.is_empty() && self.info.subs.is_empty() {
+                cell(ui, picker + gap + STATE, |ui| self.show_error(ui));
+            } else {
+                if let Some(index) = cell(ui, picker, |ui| self.track_picker(ui, i, compare)) {
                     change = Some((self.path.clone(), Some(index)));
                 }
-                if let Some(a) = &self.audio
-                    && (i == 0 || self.sub.is_none())
-                {
-                    let done = a.blocks.iter().flatten().count();
-                    if let Some(k) = self.active.filter(|_| self.job.is_some()) {
-                        let lo = a.start + k as f64 * 10.;
-                        let clock = |v| timestamp(v).split('.').next().unwrap().to_owned();
-                        ui.add(
-                            ProgressBar::new(done as f32 / a.blocks.len() as f32)
-                                .desired_width(255.)
-                                .text(format!(
-                                    "Analizando {}–{} ({}/{})",
-                                    clock(lo),
-                                    clock((lo + 10.).min(a.end())),
-                                    done,
-                                    a.blocks.len()
-                                )),
-                        );
-                    } else {
-                        ui.monospace(timestamp(a.end()));
-                    }
-                    if (self.all || self.manual.is_some()) && ui.button("Cancelar").clicked() {
-                        self.all = false;
-                        self.manual = None;
-                        self.progress.stop();
-                        self.job = None;
-                        self.active = None;
-                    }
-                } else if self.job.is_some() {
-                    ui.spinner();
-                }
-                if !self.error.is_empty() {
-                    if self.audio.is_some() && ui.button("Reintentar").clicked() {
-                        self.error.clear();
-                    }
-                    ui.colored_label(Color32::LIGHT_RED, &self.error);
-                }
-            })
-            .response
-            .rect;
+                cell(ui, STATE, |ui| self.state(ui, i));
+            }
+            ui.max_rect()
+        });
         if let Some((path, index)) = change {
             self.open(path, index);
             return (rect, true, false);
         }
         (rect, false, old != self.sub)
+    }
+    fn show_error(&mut self, ui: &mut Ui) {
+        let retry = self.audio.is_some() && ui.button("Reintentar").clicked();
+        brief(ui, RichText::new(&self.error).color(Color32::LIGHT_RED));
+        if retry {
+            self.error.clear();
+        }
+    }
+    /// Duración, avance o error, siempre dentro de la misma celda.
+    fn state(&mut self, ui: &mut Ui, i: usize) {
+        if !self.error.is_empty() {
+            self.show_error(ui);
+            return;
+        }
+        let audio = self.audio.as_ref().filter(|_| i == 0 || self.sub.is_none());
+        let cancel = audio.is_some() && (self.all || self.manual.is_some());
+        let active = self.active.filter(|_| self.job.is_some());
+        if !cancel && self.captions.pending() {
+            self.caption_state(ui);
+        } else if let Some(a) = audio.filter(|_| cancel || active.is_some()) {
+            let (done, all) = (a.blocks.iter().flatten().count(), a.blocks.len());
+            let part = ProgressBar::new(done as f32 / all as f32);
+            let r = bar(ui, part, 126., &format!("Analizando {done}/{all}"));
+            if let Some(k) = active {
+                let lo = a.start + k as f64 * 10.;
+                let clock = |v| timestamp(v).split('.').next().unwrap().to_owned();
+                r.on_hover_text(format!("{}–{}", clock(lo), clock((lo + 10.).min(a.end()))));
+            }
+            if cancel && ui.button("Cancelar").clicked() {
+                self.all = false;
+                self.manual = None;
+                self.progress.stop();
+                self.job = None;
+                self.active = None;
+            }
+        } else if let Some(a) = audio {
+            ui.monospace(timestamp(a.end()));
+        } else if self.job.is_some() {
+            ui.spinner();
+        }
     }
     fn draw(&mut self, ui: &Ui, r: Rect, left: f64, span: f64, i: usize, view: View) {
         let paint = ui.painter_at(r);
@@ -559,7 +578,7 @@ struct Cached {
 impl Slot {
     fn preview_at(&mut self, ui: &mut Ui, t: f64) {
         let Some(v) = &self.info.video else {
-            ui.label(if self.path.as_os_str().is_empty() {
+            let text = if self.path.as_os_str().is_empty() {
                 "Abre un archivo A"
             } else if self.job.is_some() {
                 "Leyendo archivo…"
@@ -567,7 +586,8 @@ impl Slot {
                 &self.error
             } else {
                 "A no tiene video"
-            });
+            };
+            picture(ui, None, None, Color32::LIGHT_GRAY, text);
             return;
         };
         let fps = v.fps();
@@ -575,11 +595,8 @@ impl Slot {
         let first = v.start_time.max(0.);
         let last = self.info.duration - if fps > 0. { 1.5 / fps } else { 0. };
         if self.info.duration > 0. && (t < first || t > last) {
-            ui.label(format!(
-                "Fuera del video ({} – {})",
-                timestamp(first),
-                timestamp(self.info.duration)
-            ));
+            let text = outside(first, self.info.duration);
+            picture(ui, Some(v), None, Color32::LIGHT_GRAY, &text);
             return;
         }
         let p = &mut self.preview;
@@ -625,26 +642,24 @@ impl Slot {
             let f = p.cache.remove(i).unwrap();
             p.cache.push_front(f);
         }
-        if let Some(f) = p.cache.front() {
-            let mut size = f.texture.size_vec2();
-            size *= ui.available_width() / size.x;
-            self.picture_rect = Some(ui.image((f.texture.id(), size)).rect);
-            let mut caption = timestamp(f.pts);
-            if fps > 0. {
-                caption.push_str(&format!(" · fot. ≈ {}", f.number));
-            }
-            ui.monospace(caption).on_hover_text(format!(
-                "#{} · {} · {}×{} · {:.3} fps",
-                v.index, v.codec, v.width, v.height, fps
-            ));
-            if f.fallback {
-                ui.colored_label(GOLD, "HDR sin conversión a SDR");
-            }
+        let front = p.cache.front();
+        let loading = p.error.is_none() && hit.is_none();
+        let mut notes = Vec::new();
+        if front.is_some_and(|f| f.fallback) {
+            notes.push("HDR sin conversión a SDR");
         }
-        if let Some(e) = &p.error {
-            ui.colored_label(GOLD, e);
-        } else if hit.is_none() {
-            ui.label("Cargando…");
+        notes.extend(p.error.as_deref());
+        let color = if notes.is_empty() {
+            Color32::LIGHT_GRAY
+        } else {
+            GOLD
+        };
+        if loading {
+            notes.push("Cargando…");
+        }
+        let image = front.map(|f| (f.texture.id(), f.pts));
+        self.picture_rect = picture(ui, Some(v), image, color, &notes.join(" · "));
+        if loading {
             let delay = Duration::from_millis(120).saturating_sub(p.wanted.unwrap().1.elapsed());
             if p.running.is_none() {
                 if delay.is_zero() {
@@ -1097,53 +1112,217 @@ impl App {
         }
         lanes
     }
+    fn view_row(&mut self, ui: &mut Ui) {
+        line(ui, |ui| {
+            self.view.controls(ui, self.slots[1].sub.is_some());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Ver todo").clicked() {
+                    self.fit()
+                }
+            });
+        });
+    }
+    fn analysis_row(&mut self, ui: &mut Ui) {
+        let count = if self.sub_mode() { 1 } else { 2 };
+        line(ui, |ui| {
+            ui.label("Análisis inicial");
+            let initial = DragValue::new(&mut self.initial).range(1..=180);
+            fixed(ui, 56., initial.suffix(" s"));
+            if ui
+                .add_enabled(self.span > 180., Button::new("Analizar vista"))
+                .on_disabled_hover_text("Con hasta 180 s a la vista se analiza solo")
+                .clicked()
+            {
+                for (s, shift) in self.slots[..count]
+                    .iter_mut()
+                    .zip([0., self.offset / 1000.])
+                {
+                    let c = self.center - shift;
+                    s.manual = Some((c - self.span / 2., c + self.span / 2.));
+                }
+            }
+            if ui.button("Analizar todo").clicked() {
+                for s in &mut self.slots[..count] {
+                    s.all = true;
+                }
+            }
+            if self.recall_notice(ui) {
+                return;
+            }
+            if self.span > 180. {
+                brief(
+                    ui,
+                    "Vista muy amplia: acerca el zoom o pulsa Analizar vista",
+                );
+            } else {
+                let help = "Rueda: zoom · Arrastra A: navegar · Arrastra B: ajustar";
+                let help = Label::new(RichText::new(help).weak()).truncate();
+                ui.add(help.show_tooltip_when_elided(false)).on_hover_text("Rueda para ampliar · Arrastra A para navegar y B para ajustar · Botón derecho o central para navegar en ambos carriles");
+            }
+        });
+    }
+    // De derecha a izquierda.
+    fn history_buttons(&mut self, ui: &mut Ui) {
+        for (undo, name, tip, enabled) in [
+            (
+                false,
+                "Rehacer",
+                "Ctrl+Y o Ctrl+Mayús+Z",
+                !self.history.undone.is_empty(),
+            ),
+            (
+                true,
+                "Deshacer",
+                "Ctrl+Z",
+                !self.history.done.is_empty() || self.offset != self.history.settled,
+            ),
+        ] {
+            if ui
+                .add_enabled(enabled, Button::new(name))
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.step_history(undo);
+            }
+        }
+    }
+    fn offset_row(&mut self, ui: &mut Ui) {
+        // Cada par mide lo mismo a ambos lados del valor.
+        let steps = [
+            (1., "1", 36.),
+            (10., "10", 42.),
+            (100., "100", 48.),
+            (1000. / self.fps, "1 fot.", 58.),
+        ];
+        line(ui, |ui| {
+            ui.strong("Offset B");
+            for (step, name, width) in steps.iter().rev() {
+                if fixed(ui, *width, Button::new(format!("−{name}"))).clicked() {
+                    self.offset -= step;
+                }
+            }
+            let value = DragValue::new(&mut self.offset).speed(1.).max_decimals(3);
+            fixed(ui, 124., value.suffix(" ms"));
+            for (step, name, width) in steps {
+                if fixed(ui, width, Button::new(format!("+{name}"))).clicked() {
+                    self.offset += step;
+                }
+            }
+            if fixed(ui, 30., Button::new("0")).clicked() {
+                self.offset = 0.;
+            }
+            cell(ui, 100., |ui| {
+                ComboBox::from_id_salt("fps")
+                    .width(100.)
+                    .selected_text(format!("{:.3} fps", self.fps))
+                    .show_ui(ui, |ui| {
+                        for (r, s) in [
+                            (24000. / 1001., "23.976"),
+                            (24., "24"),
+                            (25., "25"),
+                            (30000. / 1001., "29.97"),
+                        ] {
+                            ui.selectable_value(&mut self.fps, r, s);
+                        }
+                    })
+            });
+        });
+    }
+    fn measure_row(&mut self, ui: &mut Ui) {
+        let subs = self.sub_mode();
+        let whole = subs && self.slots[0].sub.is_some();
+        line(ui, |ui| {
+            ui.label("Centro A");
+            cell(ui, 104., |ui| ui.monospace(timestamp(self.center)));
+            let (window, range) = if subs {
+                (&mut self.comparison.window, &mut self.comparison.range)
+            } else {
+                (&mut self.window, &mut self.range)
+            };
+            for (name, value, limits) in [
+                ("Ventana", window, 1.0..=3600.),
+                ("Rango ±", range, 0.01..=300.),
+            ] {
+                ui.label(name);
+                cell(ui, 62., |ui| {
+                    ui.add_enabled_ui(!whole, |ui| {
+                        fixed(ui, 62., DragValue::new(value).range(limits).suffix(" s"))
+                            .on_disabled_hover_text("Contra un subtítulo se usa la pista completa")
+                    })
+                });
+            }
+            let align = Button::new(RichText::new("Auto-alinear").color(Color32::BLACK));
+            if ui
+                .add_enabled(self.can_align(), align.fill(ACCENT))
+                .clicked()
+            {
+                if subs {
+                    self.start_measure();
+                } else {
+                    self.preparing =
+                        Some([self.center, self.window, self.range, self.offset / 1000.]);
+                    self.message.clear();
+                }
+            }
+            if ui
+                .add_enabled(self.can_mark(), Button::new("Fijar punto"))
+                .clicked()
+            {
+                self.points.retain(|p| (p.0 - self.center).abs() > 0.0005);
+                self.points
+                    .push((self.center, self.offset, self.confidence));
+                self.points.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+            if subs {
+                self.comparison_state(ui);
+            } else {
+                self.sweep_controls(ui);
+            }
+        });
+    }
+    /// Una sola línea para todo lo que va y viene.
+    fn notices(&self, ui: &mut Ui) {
+        line(ui, |ui| {
+            let busy = if self.preparing.is_some() {
+                Some("Analizando tramos para auto-alinear…")
+            } else {
+                self.pending.as_ref().map(|_| "Alineando…")
+            };
+            let mut errors = vec![
+                (Color32::LIGHT_RED, &self.message),
+                (GOLD, &self.play.error),
+            ];
+            errors.retain(|e| !e.1.is_empty());
+            if busy.is_none()
+                && !self.play.loading
+                && self.confidence.is_none()
+                && errors.is_empty()
+            {
+                brief(ui, RichText::new("Flechas: ±1 ms · Mayús: ±10 ms · Ctrl: 1 fotograma · Espacio: reproducir · R: repetir · V: vista").weak());
+                return;
+            }
+            if let Some(text) = busy {
+                ui.spinner();
+                ui.label(text);
+            }
+            if self.play.loading {
+                ui.label("Cargando…");
+            }
+            if let Some(c) = self.confidence {
+                ui.label(format!("Confianza {:.1} %", 100. * c));
+            }
+            // Si hay dos mensajes, cada uno tiene su mitad.
+            let gap = ui.spacing().item_spacing.x;
+            let width = ui.available_width() / errors.len().max(1) as f32 - gap;
+            for (color, text) in errors {
+                cell(ui, width, |ui| brief(ui, RichText::new(text).color(color)));
+            }
+        });
+    }
     fn controls(&mut self, ui: &mut Ui) {
         self.transport_controls(ui);
         let old = self.offset;
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Offset B");
-            ui.add(
-                DragValue::new(&mut self.offset)
-                    .speed(1.)
-                    .max_decimals(3)
-                    .suffix(" ms"),
-            );
-            if ui.button("0").clicked() {
-                self.offset = 0.;
-            }
-            for step in [1., 10., 100., 1000. / self.fps] {
-                for sign in [-1., 1.] {
-                    let text = if step.fract() != 0. || step == 40. {
-                        if sign < 0. {
-                            "−1 fot.".into()
-                        } else {
-                            "+1 fot.".into()
-                        }
-                    } else {
-                        format!("{:+}", sign * step)
-                    };
-                    if ui.button(text).clicked() {
-                        self.offset += sign * step
-                    }
-                }
-            }
-            ComboBox::from_id_salt("fps")
-                .selected_text(format!("{:.3} fps", self.fps))
-                .show_ui(ui, |ui| {
-                    for (r, s) in [
-                        (24000. / 1001., "23.976"),
-                        (24., "24"),
-                        (25., "25"),
-                        (30000. / 1001., "29.97"),
-                    ] {
-                        ui.selectable_value(&mut self.fps, r, s);
-                    }
-                });
-            if ui.button("Ver todo").clicked() {
-                self.fit()
-            }
-            self.view.controls(ui, self.sub_mode());
-        });
+        self.offset_row(ui);
         if ui.memory(|m| m.focused().is_none()) {
             let (redo, undo) = ui.input_mut(|i| {
                 let redo = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
@@ -1172,109 +1351,44 @@ impl App {
         if old != self.offset {
             self.confidence = None
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Centro A");
-            ui.monospace(timestamp(self.center));
-            if self.sub_mode() {
-                self.caption_controls(ui);
-            } else {
-                ui.label("Ventana");
-                ui.add(
-                    DragValue::new(&mut self.window)
-                        .range(1.0..=3600.)
-                        .suffix(" s"),
-                );
-                ui.label("Rango ±");
-                ui.add(
-                    DragValue::new(&mut self.range)
-                        .range(0.01..=300.)
-                        .suffix(" s"),
-                );
-                if ui
-                    .add_enabled(
-                        self.ready() && self.pending.is_none() && self.preparing.is_none(),
-                        Button::new(RichText::new("Auto-alinear").color(Color32::BLACK))
-                            .fill(ACCENT),
-                    )
-                    .clicked()
-                {
-                    self.preparing =
-                        Some([self.center, self.window, self.range, self.offset / 1000.]);
-                    self.message.clear();
-                }
-                self.sweep_controls(ui);
-            }
-            for (undo, name, tip, enabled) in [
-                (
-                    true,
-                    "Deshacer",
-                    "Ctrl+Z",
-                    !self.history.done.is_empty() || self.offset != self.history.settled,
-                ),
-                (
-                    false,
-                    "Rehacer",
-                    "Ctrl+Y o Ctrl+Mayús+Z",
-                    !self.history.undone.is_empty(),
-                ),
-            ] {
-                if ui
-                    .add_enabled(enabled, Button::new(name))
-                    .on_hover_text(tip)
-                    .clicked()
-                {
-                    self.step_history(undo);
-                }
-            }
-            if ui
-                .add_enabled(self.can_mark(), Button::new("Fijar punto"))
-                .clicked()
-            {
-                self.points.retain(|p| (p.0 - self.center).abs() > 0.0005);
-                self.points
-                    .push((self.center, self.offset, self.confidence));
-                self.points.sort_by(|a, b| a.0.total_cmp(&b.0));
-            }
-            if self.preparing.is_some() {
-                ui.label("Analizando tramos para auto-alinear…");
-            } else if self.pending.is_some() {
-                ui.spinner();
-                ui.label("Alineando…");
-            }
-            if let Some(c) = self.confidence {
-                ui.label(format!("Confianza {:.1} %", 100. * c));
-            }
-            if !self.message.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, &self.message);
-            }
-        });
+        self.measure_row(ui);
+        self.notices(ui);
     }
     fn results(&mut self, ui: &mut Ui) {
-        let mut remove = None;
-        ui.horizontal(|ui| {
-            ui.strong("Puntos de medición");
-            let action = if self.offset > 0. {
-                "retrasar B"
-            } else if self.offset < 0. {
-                "adelantar B"
-            } else {
-                "sin cambio"
-            };
-            let s = format!("Offset: {:+.2} ms ({action})", self.offset);
-            ui.colored_label(GOLD, s);
-            if ui.button("Copiar offset").clicked() {
-                ui.ctx().copy_text(format!("{:.3}", self.offset))
-            }
+        let size = vec2(ui.available_width(), RESULTS);
+        area(ui, size, Layout::left_to_right(Align::Min), |ui| {
+            column(ui, vec2(430., RESULTS), |ui| self.point_list(ui));
+            let rest = vec2(ui.available_width(), RESULTS);
+            column(ui, rest, |ui| self.offset_results(ui));
         });
-        ScrollArea::vertical().max_height(92.).show(ui, |ui| {
-            Grid::new("puntos").striped(true).show(ui, |ui| {
-                for (j, &(t, d, c)) in self.points.iter().enumerate() {
-                    ui.monospace(timestamp(t));
-                    ui.monospace(format!("{d:+.3} ms"));
-                    ui.label(
-                        c.map(|v| format!("Confianza {:.1} %", v * 100.))
-                            .unwrap_or_default(),
-                    );
+    }
+    fn point_list(&mut self, ui: &mut Ui) {
+        line(ui, |ui| ui.strong("Puntos de medición"));
+        let mut remove = None;
+        let scroll = ScrollArea::vertical().id_salt("puntos").auto_shrink(false);
+        scroll.show(ui, |ui| {
+            if self.points.is_empty() {
+                // Con subtítulos en B no existe ese botón.
+                ui.weak(if self.sub_mode() {
+                    "Aún no hay puntos. Usa Fijar punto"
+                } else {
+                    "Aún no hay puntos. Usa Fijar punto o Medir toda la película"
+                });
+            }
+            for (j, &(t, d, c)) in self.points.iter().enumerate() {
+                line(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    if j % 2 == 1 {
+                        let stripe = ui.visuals().faint_bg_color;
+                        ui.painter().rect_filled(ui.max_rect(), 0., stripe);
+                    }
+                    cell(ui, 102., |ui| ui.monospace(timestamp(t)));
+                    cell(ui, 112., |ui| ui.monospace(format!("{d:+.3} ms")));
+                    cell(ui, 104., |ui| {
+                        if let Some(v) = c {
+                            ui.label(format!("Confianza {:.1} %", v * 100.));
+                        }
+                    });
                     if ui.button("Ir a").clicked() {
                         self.center = t;
                         self.span = self.span.min(self.initial);
@@ -1284,31 +1398,77 @@ impl App {
                     if ui.button("Borrar").clicked() {
                         remove = Some(j)
                     }
-                    ui.end_row();
-                }
-            });
+                });
+            }
         });
         if let Some(j) = remove {
             self.points.remove(j);
         }
+    }
+    fn offset_results(&mut self, ui: &mut Ui) {
+        line(ui, |ui| {
+            let action = if self.offset > 0. {
+                "retrasar B"
+            } else if self.offset < 0. {
+                "adelantar B"
+            } else {
+                "sin cambio"
+            };
+            let s = format!("Offset: {:+.2} ms ({action})", self.offset);
+            cell(ui, 250., |ui| brief(ui, RichText::new(s).color(GOLD)));
+            if ui.button("Copiar offset").clicked() {
+                ui.ctx().copy_text(format!("{:.3}", self.offset))
+            }
+        });
+        let size = vec2(ui.available_width(), VERDICT);
+        let model = column(ui, size, |ui| {
+            let scroll = ScrollArea::vertical().id_salt("veredicto");
+            let scroll = scroll.auto_shrink(false);
+            scroll.show(ui, |ui| self.verdict_text(ui)).inner
+        });
+        let Some((d, ratio)) = model else { return };
+        let factor = ratio.map_or_else(String::new, |(o, p)| format!(",{o}/{p}"));
+        let b = &self.slots[1];
+        if let Some(index) = b.sub {
+            b.caption_results(ui, index, d, &factor);
+        } else if let Some(track) = b.info.tracks.get(b.index) {
+            let path = b.path.display();
+            let (note, tid, ffmpeg) = if let Some((o, p)) = ratio {
+                (
+                    "Subtítulos: sustituye TID por su ID. En audio, estirar marcas de tiempo puede causar cortes. FFmpeg cambia el tempo sin alterar el tono y aplica el desfase.",
+                    "TID".to_owned(),
+                    tempo_command(&path.to_string(), track, o as f64 / p as f64, d),
+                )
+            } else {
+                (
+                    "El mismo retraso sirve para audios y subtítulos de B.",
+                    track.tid.to_string(),
+                    format!("ffmpeg -itsoffset {:.6} -i \"{path}\"", d / 1000.),
+                )
+            };
+            let mkvmerge = format!("mkvmerge … --sync {tid}:{d:.0}{factor} \"{path}\"");
+            command_list(ui, note, vec![mkvmerge, ffmpeg]);
+        }
+    }
+    /// Devuelve el desfase y la razón para los comandos, o nada si hay cortes.
+    fn verdict_text(&mut self, ui: &mut Ui) -> Option<(f64, Option<(i64, i64)>)> {
         if let Some(cuts) = &self.comparison.cuts {
             ui.colored_label(GOLD, cuts);
-            return;
+            return None;
         }
         let verdict = self.sweep_results(ui);
         if verdict == Some(sweep::Kind::Cuts) || self.cut_results(ui) {
-            return;
+            return None;
         }
-        let mut d = self.offset;
-        let mut factor = String::new();
-        let mut ratio = None;
+        let mut model = (self.offset, None);
         // Un punto poco fiable no debe inventar una velocidad.
         let fitted: Vec<_> = if self.sub_mode() {
             self.points.iter().map(|p| (p.0, p.1)).collect()
         } else {
             crate::cuts::fitted(&self.points)
         };
-        if fitted.len() < self.points.len() {
+        let doubtful = fitted.len() < self.points.len();
+        if doubtful {
             ui.small("Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo en momentos con música o efectos.");
         }
         // Con offset fijo los comandos usan el medido: este ajuste podría contradecirlo.
@@ -1326,48 +1486,26 @@ impl App {
                     "Offset constante · los puntos difieren menos de 300 ms, lo normal entre subtítulos",
                 );
             } else {
-                let (o, p) = f.fraction();
-                d = f.d_ms;
-                ratio = Some(o as f64 / p as f64);
-                factor = format!(",{o}/{p}");
+                let d = f.d_ms;
+                model = (d, Some(f.fraction()));
                 ui.colored_label(GOLD,format!("Un offset fijo no basta · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · residuo máximo {:.2} ms · {}",f.r,d,f.ms_per_hour,f.residual,f.suggested_ratio.unwrap_or("razón estimada")));
             }
+        } else if verdict.is_none() && !doubtful {
+            ui.weak(
+                if self.slots.iter().any(|s| s.path.as_os_str().is_empty()) {
+                    "Abre A y B para medir"
+                } else if self.points.len() == 1 {
+                    "Fija otro punto lejos del primero para comprobar el offset"
+                } else if self.sub_mode() {
+                    "Usa Auto-alinear para medir el offset"
+                } else {
+                    "Usa Auto-alinear, o Medir toda la película para comprobarla entera"
+                },
+            );
         }
-        let b = &self.slots[1];
-        if let Some(index) = b.sub {
-            b.caption_results(ui, index, d, &factor);
-        } else if let Some(track) = b.info.tracks.get(b.index) {
-            let path = b.path.display();
-            let (tid, ffmpeg) = if let Some(r) = ratio {
-                ui.small("Subtítulos: sustituye TID por su ID. En audio, estirar marcas de tiempo puede causar cortes. FFmpeg cambia el tempo sin alterar el tono y aplica el desfase.");
-                (
-                    "TID".to_owned(),
-                    tempo_command(&path.to_string(), track, r, d),
-                )
-            } else {
-                ui.small("El mismo retraso sirve para audios y subtítulos de B.");
-                (
-                    track.tid.to_string(),
-                    format!("ffmpeg -itsoffset {:.6} -i \"{path}\"", d / 1000.),
-                )
-            };
-            for cmd in [
-                format!("mkvmerge … --sync {tid}:{d:.0}{factor} \"{path}\""),
-                ffmpeg,
-            ] {
-                ui.horizontal(|ui| {
-                    if ui.button("Copiar").clicked() {
-                        ui.ctx().copy_text(cmd.clone())
-                    }
-                    ui.add(Label::new(RichText::new(&cmd).monospace()).truncate())
-                        .on_hover_text(cmd);
-                });
-            }
-        }
+        Some(model)
     }
-}
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn body(&mut self, ui: &mut Ui) {
         self.play.tick(ui.ctx(), &mut self.center);
         let state = (self.center, self.offset, self.span);
         if let Some((t, rx)) = &self.pending
@@ -1401,9 +1539,10 @@ impl eframe::App for App {
             .resizable(true)
             .default_size(420.)
             .min_size(220.)
-            .max_size((ui.available_width() - 650.).max(220.))
+            // La columna izquierda necesita 840 px y sus márgenes.
+            .max_size((ui.available_width() - 840. - 2. * MARGIN).max(220.))
             .show(ui, |ui| {
-                ScrollArea::vertical().show(ui, |ui| {
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.heading("Video A");
                     let t = ui
                         .input(|i| i.pointer.hover_pos())
@@ -1422,21 +1561,17 @@ impl eframe::App for App {
                         };
                         self.slots[1].subtitle(ui, rect, at - self.offset / 1000.);
                     }
-                    if let Some(v) = &self.slots[0].info.video {
-                        let fps = v.fps();
-                        ui.add_enabled_ui(fps > 0., |ui| {
-                            ui.horizontal(|ui| {
-                                for (label, dir) in [("« 1 fot.", -1.), ("1 fot. »", 1.)] {
-                                    if ui.button(label).clicked() {
-                                        self.center += dir / fps;
-                                        self.limit_pan();
-                                        self.confidence = None;
-                                        ui.ctx().request_repaint();
-                                    }
-                                }
-                            });
-                        });
-                    }
+                    let fps = self.slots[0].info.video.as_ref().map_or(0., |v| v.fps());
+                    line(ui, |ui| {
+                        for (label, dir) in [("« 1 fot.", -1.), ("1 fot. »", 1.)] {
+                            if ui.add_enabled(fps > 0., Button::new(label)).clicked() {
+                                self.center += dir / fps;
+                                self.limit_pan();
+                                self.confidence = None;
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                    });
                     ui.separator();
                     let available = self.slots[1].info.video.is_some();
                     ui.add_enabled(
@@ -1458,6 +1593,9 @@ impl eframe::App for App {
         if ui.input(|i| i.pointer.any_released()) {
             self.sync_memory(true);
         }
+        let inside = ui.available_rect_before_wrap().shrink(MARGIN);
+        let ui = &mut ui.new_child(UiBuilder::new().max_rect(inside));
+        ui.spacing_mut().item_spacing.y = GAP;
         let mut rows = [Rect::NOTHING; 2];
         for (i, row) in rows.iter_mut().enumerate() {
             let compare = self.sub_mode();
@@ -1471,38 +1609,12 @@ impl eframe::App for App {
             }
         }
 
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Análisis inicial:");
-            ui.add(
-                DragValue::new(&mut self.initial)
-                    .range(1..=180)
-                    .suffix(" s"),
-            );
-            if self.span > 180. {
-                ui.label("Acerca el zoom para analizar");
-                if ui.button("Analizar vista").clicked() {
-                    let count = if self.sub_mode() { 1 } else { 2 };
-                    for (s, shift) in self.slots[..count]
-                        .iter_mut()
-                        .zip([0., self.offset / 1000.])
-                    {
-                        let c = self.center - shift;
-                        s.manual = Some((c - self.span / 2., c + self.span / 2.));
-                    }
-                }
-            }
-            if ui.button("Analizar todo").clicked() {
-                let count = if self.sub_mode() { 1 } else { 2 };
-                for s in &mut self.slots[..count] {
-                    s.all = true;
-                }
-            }
-            self.recall_notice(ui);
-        });
-        ui.small("Rueda para ampliar · Arrastra A para navegar y B para ajustar · Botón derecho o central para navegar en ambos carriles");
+        rule(ui);
+        // Antes de Ver todo, que también mueve el centro.
         let old_center = self.center;
-        let lanes = self.timeline(ui, (ui.available_height() - 402.).max(176.));
+        self.view_row(ui);
+        self.analysis_row(ui);
+        let lanes = self.timeline(ui, (ui.available_height() - BOTTOM).max(176.));
         self.lanes = lanes;
         if self.center != old_center {
             self.confidence = None;
@@ -1538,7 +1650,7 @@ impl eframe::App for App {
         }
         let before = (self.center, self.offset);
         self.controls(ui);
-        ui.separator();
+        rule(ui);
         self.results(ui);
         self.create_mkv(ui);
         self.sync_transport(state, std::time::Instant::now());
@@ -1571,6 +1683,11 @@ impl eframe::App for App {
             ui.ctx().request_repaint();
         }
     }
+}
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.body(ui);
+    }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.sync_memory(true);
         self.creator.stop();
@@ -1585,7 +1702,7 @@ pub fn run(paths: Vec<String>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([1540., 820.])
-            .with_min_inner_size([980., 680.]),
+            .with_min_inner_size([1100., 680.]),
         ..Default::default()
     };
     eframe::run_native(
@@ -1602,6 +1719,351 @@ pub fn run(paths: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub struct Text {
+        pub text: String,
+        pub rect: Rect,
+        pub clip: Rect,
+        pub cut: bool,
+    }
+    pub fn texts(out: &FullOutput) -> Vec<Text> {
+        fn walk(shape: &Shape, clip: Rect, all: &mut Vec<Text>) {
+            match shape {
+                Shape::Vec(list) => list.iter().for_each(|s| walk(s, clip, all)),
+                Shape::Text(t) => all.push(Text {
+                    text: t.galley.text().into(),
+                    rect: t.galley.rect.translate(t.pos.to_vec2()),
+                    clip,
+                    cut: t.galley.elided,
+                }),
+                _ => {}
+            }
+        }
+        let mut all = vec![];
+        for s in &out.shapes {
+            walk(&s.shape, s.clip_rect, &mut all);
+        }
+        all
+    }
+    // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
+    const STILL: [&str; 43] = [
+        "A   Referencia",
+        "B   A alinear",
+        "Abrir…",
+        "Vista",
+        "Espectrograma",
+        "Onda",
+        "Transitorios",
+        "dB",
+        "Lineal",
+        "Superponer",
+        "Ver todo",
+        "Análisis inicial",
+        "45",
+        "Analizar vista",
+        "Analizar todo",
+        "Repetir tramo",
+        "3.0",
+        "Suena",
+        "Volumen",
+        "Deshacer",
+        "Rehacer",
+        "Offset B",
+        "−1 fot.",
+        "−100",
+        "−10",
+        "−1",
+        "+1",
+        "+10",
+        "+100",
+        "+1 fot.",
+        "23.976 fps",
+        "Centro A",
+        "Ventana",
+        "Rango ±",
+        "Auto-alinear",
+        "Fijar punto",
+        "Puntos de medición",
+        "Copiar offset",
+        "Crear MKV…",
+        "Video A",
+        "« 1 fot.",
+        "1 fot. »",
+        "Mostrar también B",
+    ];
+    struct Silent;
+    impl crate::playback::Backend for Silent {
+        fn clock(&self) -> Result<(f64, bool)> {
+            Ok((30., true))
+        }
+        fn controls(&self, _: usize, _: f32) {}
+        fn hold_b(&self) {}
+        fn replace(
+            &mut self,
+            _: usize,
+            _: &std::path::Path,
+            _: Option<&Track>,
+            _: f64,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+    // Todo el audio ya leído, para que la prueba no llame a ffmpeg.
+    fn opened(names: [&str; 2]) -> App {
+        let mut app = App::default();
+        app.play.factory = |_| Ok(Box::new(Silent));
+        let block = Arc::new(Block {
+            pcm: vec![0; 80000].into(),
+            spec: vec![[0; 128]; 1000].into(),
+        });
+        for (slot, name) in app.slots.iter_mut().zip(names) {
+            slot.path = name.into();
+            slot.info.duration = 300.;
+            slot.info.tracks.push(Track::default());
+            slot.info.subs.push(Default::default());
+            let mut audio = Audio::empty(0., 300.);
+            audio
+                .blocks
+                .iter_mut()
+                .for_each(|b| *b = Some(block.clone()));
+            slot.pyramids = audio.blocks.iter().map(|_| None).collect();
+            slot.audio = Some(Arc::new(audio));
+        }
+        app
+    }
+    fn draw(app: &mut App, size: Vec2, pointer: Option<Pos2>) -> Vec<Text> {
+        let ctx = Context::default();
+        let mut all = vec![];
+        for _ in 0..4 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events: pointer.map(EventInput::PointerMoved).into_iter().collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.body(ui));
+            out.textures_delta.clear();
+            all = texts(&out);
+        }
+        all
+    }
+    fn still(all: &[Text], size: Vec2, state: &str) -> Vec<(&'static str, Rect)> {
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let mut found = vec![];
+        for name in STILL {
+            let count = found.len();
+            for t in all.iter().filter(|t| t.text == name) {
+                assert!(!t.cut, "{state}: «{name}» cortado");
+                assert!(
+                    screen.contains_rect(t.rect) && t.clip.expand(1.).contains_rect(t.rect),
+                    "{state}: «{name}» fuera de lugar {:?} {:?}",
+                    t.rect,
+                    t.clip
+                );
+                found.push((name, t.rect));
+            }
+            let want = if name == "Abrir…" { 2 } else { 1 };
+            assert_eq!(found.len() - count, want, "{state}: «{name}»");
+        }
+        // Lo demás puede ir recortado, pero nada visible queda fuera de la ventana.
+        for t in all {
+            // egui lo escribe en pantalla si dos controles comparten identificador.
+            assert!(!t.text.contains("widget ID"), "{state}: {}", t.text);
+            let seen = t.rect.intersect(t.clip);
+            assert!(!seen.is_positive() || screen.contains_rect(seen), "{state}");
+        }
+        found
+    }
+    #[test]
+    fn nada_se_mueve() {
+        type State = (&'static str, fn(&mut App));
+        fn points(app: &mut App, n: usize) {
+            app.points = (0..n)
+                .map(|i| (10. + 20. * i as f64, 500., Some(0.9)))
+                .collect();
+        }
+        let states: [State; 23] = [
+            ("offset negativo", |a| a.offset = -1350.),
+            ("offset largo", |a| a.offset = 123456.789),
+            ("offset muy largo", |a| a.offset = -300000.123),
+            ("1 punto", |a| points(a, 1)),
+            ("3 puntos", |a| points(a, 3)),
+            ("12 puntos", |a| points(a, 12)),
+            ("mensaje", |a| {
+                a.message = "Sin coincidencia clara ".repeat(20)
+            }),
+            ("dos mensajes", |a| {
+                a.message = "Sin coincidencia clara ".repeat(20);
+                a.play.error = "No se pudo reproducir ".repeat(20);
+            }),
+            ("confianza", |a| a.confidence = Some(0.873)),
+            ("recuperada", |a| {
+                a.recall.notice =
+                    Some("Se recuperó la medición anterior: -123456.79 ms y 12 puntos".into())
+            }),
+            ("onda", |a| a.view.mode = Mode::Wave),
+            ("transitorios", |a| a.view.mode = Mode::Flux),
+            ("superponer", |a| {
+                a.view = View {
+                    mode: Mode::Wave,
+                    linear: true,
+                    overlay: true,
+                }
+            }),
+            ("vista amplia", |a| a.fit()),
+            ("analizando", |a| {
+                a.slots[0].all = true;
+                a.slots[1].error = "ffmpeg falló: ".repeat(20);
+            }),
+            ("no se pudo abrir", |a| {
+                a.slots[1] = Slot::default();
+                a.slots[1].path = "b.mkv".into();
+                a.slots[1].error = "No es un MKV ".repeat(30);
+            }),
+            ("reproduciendo", |a| {
+                a.play.backend = Some(Box::new(Silent));
+                a.play.loading = true;
+            }),
+            ("repitiendo", |a| {
+                a.play.backend = Some(Box::new(Silent));
+                a.play.looping = Some(30.);
+            }),
+            ("alineando", |a| {
+                let (tx, rx) = mpsc::channel();
+                std::mem::forget(tx);
+                a.pending = Some((30., rx));
+            }),
+            ("cortes", |a| {
+                a.comparison.cuts = Some("El offset cambia ".repeat(40))
+            }),
+            ("historial", |a| {
+                a.history.commit(20.);
+                a.history.jump(20., true);
+            }),
+            ("subtítulo contra voz", |a| a.slots[1].sub = Some(0)),
+            ("subtítulo contra subtítulo", |a| {
+                a.slots.iter_mut().for_each(|s| s.sub = Some(0))
+            }),
+        ];
+        for size in [vec2(1540., 820.), vec2(1100., 680.)] {
+            let names = ["a.mkv", "b.mkv"];
+            let mut app = opened(names);
+            let all = draw(&mut app, size, None);
+            let base = still(&all, size, "inicio");
+            let place = |all: &[Text], name: &str| {
+                let found = all.iter().find(|t| t.text == name);
+                found.unwrap_or_else(|| panic!("falta {name}")).rect
+            };
+            let play = place(&all, "Reproducir").center();
+            let sweep = place(&all, "Medir toda la película").left();
+            for (state, change) in states {
+                let mut app = opened(names);
+                change(&mut app);
+                let all = draw(&mut app, size, None);
+                assert_eq!(still(&all, size, state), base, "{state} {size:?}");
+                // El estado simulado se tiene que estar viendo.
+                let shown = match state {
+                    "confianza" => "Confianza 87.3 %",
+                    "reproduciendo" => "Cargando…",
+                    "alineando" => "Alineando…",
+                    "analizando" => "Reintentar",
+                    "recuperada" => "Descartar",
+                    "3 puntos" => "+500.000 ms",
+                    _ => "Vista",
+                };
+                place(&all, shown);
+                if app.play.backend.is_some() {
+                    let pause = place(&all, "Pausa").center();
+                    assert!((pause - play).length() < 1., "{state}");
+                }
+            }
+            let mut app = opened(names);
+            let _job = sweep::tests::measuring(&mut app);
+            let all = draw(&mut app, size, None);
+            assert_eq!(still(&all, size, "midiendo"), base);
+            let bar = place(&all, "Midiendo la película · 0 puntos");
+            let cancel = place(&all, "Cancelar");
+            assert!(bar.left() >= sweep - 8. && bar.left() < cancel.left());
+            assert!(cancel.right() < place(&all, "« 1 fot.").left());
+
+            // El puntero sobre los carriles, con y sin nada abierto.
+            let mut app = opened(names);
+            draw(&mut app, size, None);
+            let pointer = app.lanes[1].center() + vec2(90., 0.);
+            let all = draw(&mut app, size, Some(pointer));
+            assert_eq!(still(&all, size, "puntero"), base);
+            let all = draw(&mut App::default(), size, None);
+            assert_eq!(still(&all, size, "vacío"), base);
+        }
+    }
+    #[test]
+    fn filas_alineadas_y_simetricas() {
+        for size in [vec2(1540., 820.), vec2(1100., 680.)] {
+            let long = "Una película con un nombre larguísimo ".repeat(6) + ".mkv";
+            let mut app = opened(["a.mkv", &long]);
+            let all = draw(&mut app, size, None);
+            let left = |name: &str| {
+                let found = all.iter().filter(|t| t.text == name);
+                found.map(|t| t.rect.left()).collect::<Vec<_>>()
+            };
+            let track = label(&Track::default());
+            let end = timestamp(300.);
+            assert_eq!(left("a.mkv"), left(&long));
+            assert!(all.iter().any(|t| t.text == long && t.cut));
+            for name in ["Abrir…", &track, &end] {
+                let x = left(name);
+                assert_eq!((x.len(), x[0]), (2, x[1]), "{name}");
+            }
+            // El offset está al centro de sus botones.
+            let at = |name: &str| {
+                let t = all.iter().find(|t| t.text == name).unwrap();
+                t.rect.center().x
+            };
+            // El número y « ms» se dibujan aparte.
+            let value = (left("0")[0] + left(" ms")[0]) / 2.;
+            let half = all.iter().find(|t| t.text == " ms").unwrap().rect.width() / 2.;
+            let value = value + half;
+            for name in ["1", "10", "100", "1 fot."] {
+                let (a, b) = (at(&format!("−{name}")), at(&format!("+{name}")));
+                assert!((a + b - 2. * value).abs() < 1.5, "{name} {a} {value} {b}");
+            }
+        }
+    }
+    #[test]
+    fn el_video_reserva_su_lugar() {
+        let video = |w, h, sar| crate::probe::Video {
+            index: 0,
+            ordinal: 0,
+            codec: "h264".into(),
+            width: w,
+            height: h,
+            sample_aspect_ratio: sar,
+            r_frame_rate: (24, 1),
+            color_transfer: String::new(),
+            start_time: 0.,
+        };
+        let ctx = Context::default();
+        let mut seen = vec![];
+        // Con y sin imagen, y con o sin aviso, ocupa lo mismo.
+        let v = video(720, 576, (16, 15));
+        let image = Some((TextureId::default(), 10.));
+        for (image, note) in [(None, "Cargando…"), (image, ""), (image, "Cargando…")] {
+            let mut size = Vec2::ZERO;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 800.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = picture(ui, Some(&v), image, GOLD, note);
+                assert_eq!(r.is_some(), image.is_some());
+                if let Some(r) = r {
+                    assert!((r.aspect_ratio() - 4. / 3.).abs() < 0.01);
+                }
+                size = ui.min_rect().size();
+            });
+            out.textures_delta.clear();
+            seen.push(size);
+        }
+        assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+    }
     #[test]
     fn pyramid_pixels() {
         let base: Vec<Column> = (0..79)

@@ -49,9 +49,9 @@ pub(super) struct Transport {
     screens: [Screen; 2],
     mode: usize,
     volume: f32,
-    loading: bool,
+    pub loading: bool,
     pending: Option<Instant>,
-    error: String,
+    pub error: String,
     // Duración del tramo que se repite y, mientras suena, dónde va el cabezal.
     pub seconds: f64,
     pub looping: Option<f64>,
@@ -121,14 +121,12 @@ impl Transport {
         let fps = v.fps();
         let screen = &mut self.screens[i];
         let last = slot.info.duration - if fps > 0. { 1.5 / fps } else { 0. };
-        if t < v.start_time.max(0.) || (slot.info.duration > 0. && t > last) {
+        let first = v.start_time.max(0.);
+        if t < first || (slot.info.duration > 0. && t > last) {
             screen.movie = None;
             screen.picture = None;
-            ui.label(format!(
-                "Fuera del video ({} – {})",
-                timestamp(v.start_time.max(0.)),
-                timestamp(slot.info.duration)
-            ));
+            let text = outside(first, slot.info.duration);
+            picture(ui, Some(&v), None, Color32::LIGHT_GRAY, &text);
             return;
         }
         let width =
@@ -196,26 +194,13 @@ impl Transport {
                 }
             }
         }
-        if let Some((texture, pts)) = &screen.picture {
-            let size = texture.size_vec2();
-            slot.picture_rect = Some(
-                ui.image((texture.id(), size * (ui.available_width() / size.x)))
-                    .rect,
-            );
-            let mut caption = timestamp(*pts);
-            if fps > 0. {
-                caption.push_str(&format!(
-                    " · fot. ≈ {}",
-                    ((pts - v.start_time) * fps).round() as i64
-                ));
-            }
-            ui.monospace(caption);
-        } else if screen.error.is_none() {
-            ui.label("Cargando…");
-        }
-        if let Some(e) = &screen.error {
-            ui.colored_label(GOLD, e);
-        }
+        let image = screen.picture.as_ref().map(|(t, pts)| (t.id(), *pts));
+        let (color, note) = match &screen.error {
+            Some(e) => (GOLD, e.as_str()),
+            None if image.is_none() => (Color32::LIGHT_GRAY, "Cargando…"),
+            None => (GOLD, ""),
+        };
+        slot.picture_rect = picture(ui, Some(&v), image, color, note);
     }
 }
 impl App {
@@ -303,12 +288,9 @@ impl App {
         let free = ui.memory(|m| m.focused().is_none());
         let key = free && ui.input(|i| i.key_pressed(Key::Space));
         let again = free && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::R));
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if active { "Pausa" } else { "Reproducir" })
-                .clicked()
-                || key
-            {
+        line(ui, |ui| {
+            let name = if active { "Pausa" } else { "Reproducir" };
+            if fixed(ui, 84., Button::new(name)).clicked() || key {
                 self.toggle();
                 ui.ctx().request_repaint();
             }
@@ -321,37 +303,32 @@ impl App {
                 self.toggle_loop();
                 ui.ctx().request_repaint();
             }
-            ui.add(
-                DragValue::new(&mut self.play.seconds)
-                    .range(1.0..=10.)
-                    .speed(0.05)
-                    .max_decimals(1)
-                    .suffix(" s"),
-            )
-            .on_hover_text("Duración del tramo que se repite");
+            let seconds = DragValue::new(&mut self.play.seconds).range(1.0..=10.);
+            fixed(ui, 50., seconds.speed(0.05).max_decimals(1).suffix(" s"))
+                .on_hover_text("Duración del tramo que se repite");
             ui.label("Suena");
             let modes = ["A", "B", "A izq. + B der.", "Mezcla A+B"];
             let subs = self.sub_mode();
-            ui.add_enabled_ui(!subs, |ui| {
-                ComboBox::from_id_salt("suena")
-                    .selected_text(modes[if subs { 0 } else { self.play.mode }])
-                    .show_ui(ui, |ui| {
-                        for (i, name) in modes.iter().enumerate() {
-                            ui.selectable_value(&mut self.play.mode, i, *name);
-                        }
-                    });
+            cell(ui, 130., |ui| {
+                ui.add_enabled_ui(!subs, |ui| {
+                    ComboBox::from_id_salt("suena")
+                        .width(130.)
+                        .selected_text(modes[if subs { 0 } else { self.play.mode }])
+                        .show_ui(ui, |ui| {
+                            for (i, name) in modes.iter().enumerate() {
+                                ui.selectable_value(&mut self.play.mode, i, *name);
+                            }
+                        });
+                })
             });
             ui.add(
                 Slider::new(&mut self.play.volume, 0.0..=1.0)
                     .text("Volumen")
                     .show_value(false),
             );
-            if self.play.loading {
-                ui.label("Cargando…");
-            }
-            if !self.play.error.is_empty() {
-                ui.colored_label(GOLD, &self.play.error);
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.history_buttons(ui)
+            });
         });
     }
     pub(super) fn sync_transport(&mut self, old: (f64, f64, f64), now: Instant) {

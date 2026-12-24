@@ -10,7 +10,7 @@ pub(super) struct Recall {
     files: Option<[Ident; 2]>,
     search: Option<Receiver<Option<Entry>>>,
     saved: Option<Entry>,
-    notice: Option<String>,
+    pub notice: Option<String>,
     // Para que deshacer un Descartar devuelva también los puntos.
     discarded: Option<Entry>,
 }
@@ -147,26 +147,32 @@ impl App {
         ));
         self.recall.saved = Some(e);
     }
-    pub(super) fn recall_notice(&mut self, ui: &mut Ui) {
+    /// Usa lo que queda de la fila. Devuelve true si hay aviso.
+    pub(super) fn recall_notice(&mut self, ui: &mut Ui) -> bool {
         let Some(text) = &self.recall.notice else {
-            return;
+            return false;
         };
-        ui.separator();
-        ui.colored_label(ACCENT, text);
-        let discard = ui
-            .small_button("Descartar")
-            .on_hover_text("Vuelve a 0 ms sin puntos y borra lo guardado de este par")
-            .clicked();
-        if ui
-            .small_button("Ocultar")
-            .on_hover_text("Conserva la medición y quita este aviso")
-            .clicked()
-        {
+        let [mut hide, mut discard] = [false; 2];
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            hide = ui
+                .small_button("Ocultar")
+                .on_hover_text("Conserva la medición y quita este aviso")
+                .clicked();
+            discard = ui
+                .small_button("Descartar")
+                .on_hover_text("Vuelve a 0 ms sin puntos y borra lo guardado de este par")
+                .clicked();
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                brief(ui, RichText::new(text).color(ACCENT))
+            });
+        });
+        if hide {
             self.recall.notice = None;
         }
         if discard {
             self.discard_recovered();
         }
+        true
     }
     fn put_back(
         &mut self,

@@ -176,21 +176,15 @@ impl App {
         }
         if self.cuts.busy() {
             let n = self.cuts.percent.load(Relaxed).min(100);
-            let cancel = ui
-                .horizontal(|ui| {
-                    ui.colored_label(
-                        GOLD,
-                        "Los puntos no siguen una velocidad conocida. Buscando dónde cambia el offset…",
-                    );
-                    ui.add(
-                        ProgressBar::new(n as f32 / 100.)
-                            .desired_width(145.)
-                            .animate(true)
-                            .text(format!("{n} %")),
-                    );
-                    ui.button("Cancelar").clicked()
-                })
-                .inner;
+            ui.colored_label(
+                GOLD,
+                "Los puntos no siguen una velocidad conocida. Buscando dónde cambia el offset…",
+            );
+            let cancel = line(ui, |ui| {
+                let part = ProgressBar::new(n as f32 / 100.).animate(true);
+                bar(ui, part, 145., &format!("{n} %"));
+                ui.button("Cancelar").clicked()
+            });
             if cancel {
                 self.cuts.job = None;
                 self.cuts.paused = true;
@@ -207,15 +201,11 @@ impl App {
             None if self.sub_mode() || !cuts::jumps(&self.points) => return false,
             None => "Los puntos no siguen una velocidad conocida: puede haber un corte",
         };
-        let again = ui
-            .horizontal(|ui| {
-                ui.colored_label(GOLD, text);
-                !self.sub_mode()
-                    && self.ready()
-                    && !self.sweep.busy()
-                    && ui.button("Buscar el corte").clicked()
-            })
-            .inner;
+        ui.colored_label(GOLD, text);
+        let again = !self.sub_mode()
+            && self.ready()
+            && !self.sweep.busy()
+            && ui.button("Buscar el corte").clicked();
         if again {
             self.cuts.verdict = None;
             self.start_cuts();

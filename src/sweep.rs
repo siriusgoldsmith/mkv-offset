@@ -99,7 +99,7 @@ impl App {
     pub(super) fn sweep_controls(&mut self, ui: &mut Ui) {
         if let Some(job) = &self.sweep.job {
             let c = &job.control;
-            let text = if c.searching.load(Relaxed) {
+            let text: String = if c.searching.load(Relaxed) {
                 "Buscando dónde cambia el offset".into()
             } else {
                 match c.found.load(Relaxed) {
@@ -107,12 +107,10 @@ impl App {
                     n => format!("Midiendo la película · {n} puntos"),
                 }
             };
-            ui.add(
-                ProgressBar::new(c.percent.load(Relaxed).min(100) as f32 / 100.)
-                    .desired_width(255.)
-                    .animate(true)
-                    .text(text),
-            );
+            let part = ProgressBar::new(c.percent.load(Relaxed).min(100) as f32 / 100.);
+            // Lo que quede de la fila, con sitio para Cancelar.
+            let width = (ui.available_width() - 72.).clamp(60., 255.);
+            bar(ui, part.animate(true), width, &text);
             if ui.button("Cancelar").clicked() {
                 self.end_sweep();
             }
@@ -374,8 +372,12 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    /// Una medición en curso que no avanza. Dura lo que dure lo devuelto.
+    pub fn measuring(app: &mut App) -> Box<dyn std::any::Any> {
+        Box::new(fake(app))
+    }
     use crate::{align::drift_fit, subs::Segment};
     const MANUAL: [Point; 2] = [(10., 100., None), (50., 101., Some(0.5))];
     fn report(verdict: Verdict, points: &[(f64, f64)]) -> Report {

@@ -12,6 +12,10 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 **Offset = t_A − t_B**, en milisegundos del contenedor. Un valor positivo retrasa B y uno negativo lo adelanta. Por ejemplo, +2500 equivale a `--sync 1:2500` para el TID 1 de B.
 
+### La ventana
+
+Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los avisos salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
+
 ### Reglas y reproducción
 
 La regla superior indica el tiempo de A. La franja entre los carriles indica el de B. Cada cuadrícula termina en su propio carril. Al arrastrar B, sus marcas se desplazan con la onda. El cursor muestra ambos tiempos y la línea central es el cabezal. Con un offset de −9433,43 ms, cuando A marca 10 s, B marca 19,43343 s.
@@ -87,13 +91,13 @@ Elige **Vista** junto a **Ver todo** para cambiar ambos carriles. Pulsa **V** pa
 - **Onda** muestra los picos mínimos y máximos en tono tenue y el nivel eficaz (RMS) en tono intenso. La escala **dB** predeterminada deja ver diálogos bajos. **Lineal** conserva las proporciones de amplitud. Con mucho zoom se unen las muestras individuales.
 - **Transitorios** destaca los inicios de sonido. Para cuadrar un doblaje, busca golpes de percusión, portazos u otros efectos compartidos y compara varios picos separados. Cada carril ajusta su escala al tramo visible, por lo que importa la posición de los picos más que su altura.
 
-En Onda y Transitorios, activa **Superponer** para ver el contorno de la otra pista con el offset aplicado. A aparece en turquesa y B en dorado. Arrastra B para alinear los picos y A para recorrer la película.
+**dB** y **Lineal** solo se activan en Onda. En Onda y Transitorios, activa **Superponer** para ver el contorno de la otra pista con el offset aplicado. A aparece en turquesa y B en dorado. Arrastra B para alinear los picos y A para recorrer la película.
 
 ### Análisis por tramos
 
 Al abrir un MKV se muestran los primeros 45 s. Ajusta **Análisis inicial** antes de abrir para cambiarlo. El audio aparece en bloques de 10 s. Las franjas indican zonas pendientes. Puedes navegar por toda la duración desde que termina el sondeo.
 
-Con hasta 180 s visibles se analiza automáticamente lo que falta en A y B, teniendo en cuenta el offset. En vistas más amplias, acerca el zoom o pulsa **Analizar vista**. **Analizar todo** recorre el resto en segundo plano. Cada pista indica el intervalo activo y los bloques completados. **Cancelar** detiene el análisis manual y conserva lo ya calculado. Los pedidos de la vista y del autoalineado tienen prioridad.
+Con hasta 180 s visibles se analiza automáticamente lo que falta en A y B, teniendo en cuenta el offset. En vistas más amplias, acerca el zoom o pulsa **Analizar vista**. **Analizar todo** recorre el resto en segundo plano. Cada pista indica los bloques completados y, al pasar el puntero, el intervalo activo. **Cancelar** detiene el análisis manual y conserva lo ya calculado. Los pedidos de la vista y del autoalineado tienen prioridad.
 
 Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo con archivos grandes en red. Si un archivo no lo permite, el programa usa ffmpeg directamente sobre él, como antes.
 

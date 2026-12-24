@@ -174,6 +174,15 @@ fn name(path: &Path) -> String {
         .to_string_lossy()
         .into()
 }
+/// Contenido con desplazamiento: deja abajo el sitio del pie, siempre a la misma altura.
+fn page<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let height = ui.available_height() - ROW - LINE - 2. * GAP;
+    let size = vec2(ui.available_width(), height);
+    let scroll = ScrollArea::vertical().auto_shrink(false);
+    let r = column(ui, size, |ui| scroll.show(ui, add).inner);
+    rule(ui);
+    r
+}
 fn main_button(text: &str) -> Button<'_> {
     Button::new(RichText::new(text).color(Color32::BLACK)).fill(ACCENT)
 }
@@ -236,57 +245,71 @@ impl App {
             s.info.video.is_some() || !s.info.tracks.is_empty() || !s.info.subs.is_empty()
         });
         let state = self.creator.job.as_ref().map(Job::state);
+        rule(ui);
         if !loaded && state.is_none() {
             self.creator.open = false;
+            line(ui, |ui| {
+                ui.add_enabled(false, main_button("Crear MKV…"));
+                brief(
+                    ui,
+                    RichText::new("Abre A y B para crear un archivo nuevo.").weak(),
+                );
+            });
             return;
         }
         let verdict = self.verdict();
-        ui.separator();
-        ui.horizontal(|ui| match &state {
+        line(ui, |ui| match &state {
             Some(state) => {
-                self.progress(ui, state, true);
-                if !self.creator.open && ui.button("Ver").clicked() {
-                    self.creator.open = true;
-                }
+                // «Ver» al final de la fila: el nombre del archivo no lo mueve.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !self.creator.open && ui.button("Ver").clicked() {
+                        self.creator.open = true;
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        self.progress(ui, state, true)
+                    });
+                });
             }
             None => {
                 let tool = self.creator.tool.get_or_insert_with(remux::find).is_some();
                 let ready = tool && verdict.block.is_none();
-                if ui
-                    .add_enabled(ready, main_button("Crear MKV…"))
-                    .clicked()
-                {
+                if ui.add_enabled(ready, main_button("Crear MKV…")).clicked() {
                     self.creator.open = true;
                     self.creator.files = Files::default();
                 }
                 if !tool {
-                    ui.colored_label(GOLD, "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.");
                     if ui.button("Buscar de nuevo").clicked() {
                         self.creator.tool = None;
                     }
+                    let text = "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.";
+                    brief(ui, RichText::new(text).color(GOLD));
                 } else if let Some(why) = &verdict.block {
-                    ui.add(Label::new(RichText::new(why).color(GOLD)).truncate())
-                        .on_hover_text(why);
+                    brief(ui, RichText::new(why).color(GOLD));
                 } else {
-                    ui.label("Un archivo nuevo con todo lo de A y las pistas que elijas de B.");
+                    brief(
+                        ui,
+                        "Un archivo nuevo con todo lo de A y las pistas que elijas de B.",
+                    );
                 }
             }
         });
         if self.creator.open {
             let mut open = true;
+            // Anclada al centro, saltaría si cambiara de alto: mide siempre lo mismo.
+            let screen = ui.ctx().content_rect();
+            let size = vec2(680., 440.).min(screen.size() - vec2(40., 80.));
             Window::new("Crear MKV")
+                .id(Id::unique("ventana crear mkv"))
                 .open(&mut open)
                 .collapsible(false)
-                .resizable(false)
-                .default_width(680.)
+                .fixed_size(size)
                 .pivot(Align2::CENTER_CENTER)
-                .default_pos(ui.ctx().content_rect().center())
+                .default_pos(screen.center())
                 .show(ui.ctx(), |ui| {
-                    ui.set_width(680.);
-                    match &state {
+                    column(ui, size, |ui| match &state {
                         Some(state) => self.outcome(ui, state),
                         None => self.form(ui, &verdict),
-                    }
+                    })
                 });
             self.creator.open &= open;
         }
@@ -344,10 +367,13 @@ impl App {
                 if short {
                     self.another(ui, "Volver a intentar");
                 }
-                ui.add(Label::new(
-                    RichText::new(format!("No se pudo crear: {e}")).color(Color32::LIGHT_RED),
-                ))
-                .on_hover_text(e);
+                let text = RichText::new(format!("No se pudo crear: {e}"));
+                let text = text.color(Color32::LIGHT_RED);
+                if short {
+                    brief(ui, text);
+                } else {
+                    ui.label(text);
+                }
             }
         }
     }
@@ -366,26 +392,30 @@ impl App {
     fn outcome(&mut self, ui: &mut Ui, state: &State) {
         match state {
             State::Working(_) | State::Checking => {
-                ui.label(format!(
-                    "Guardando {}",
-                    self.creator.job.as_ref().unwrap().output().display()
-                ));
-                ui.horizontal(|ui| self.progress(ui, state, false));
-                ui.small("Puedes cerrar esta ventana y seguir usando el programa.");
+                page(ui, |ui| {
+                    ui.label(format!(
+                        "Guardando {}",
+                        self.creator.job.as_ref().unwrap().output().display()
+                    ));
+                    ui.small("Puedes cerrar esta ventana y seguir usando el programa.");
+                });
+                line(ui, |ui| self.progress(ui, state, false));
             }
             State::Done { path, warnings } => {
-                ui.label(path.display().to_string());
-                for w in warnings {
-                    ui.colored_label(GOLD, w);
-                }
-                ui.horizontal(|ui| {
+                page(ui, |ui| {
+                    ui.label(path.display().to_string());
+                    for w in warnings {
+                        ui.colored_label(GOLD, w);
+                    }
+                });
+                line(ui, |ui| {
                     self.progress(ui, state, false);
                     self.another(ui, "Crear otro…");
                 });
             }
             State::Cancelled | State::Failed(_) => {
-                self.progress(ui, state, false);
-                self.another(ui, "Volver");
+                page(ui, |ui| self.progress(ui, state, false));
+                line(ui, |ui| self.another(ui, "Volver"));
             }
         }
     }
@@ -429,10 +459,15 @@ impl App {
     }
     fn form(&mut self, ui: &mut Ui, verdict: &Verdict) {
         self.prepare();
+        let sure = page(ui, |ui| self.choices(ui, verdict));
+        line(ui, |ui| self.launch(ui, verdict.sync, sure));
+    }
+    /// Devuelve si ya se aceptaron los avisos, o nada si aún no hay qué crear.
+    fn choices(&mut self, ui: &mut Ui, verdict: &Verdict) -> Option<bool> {
         let c = &mut self.creator;
         if let Some(why) = &verdict.block {
             ui.colored_label(GOLD, why);
-            return;
+            return None;
         }
         let Some([a, b]) = &c.sources else {
             if c.error.is_empty() {
@@ -443,7 +478,7 @@ impl App {
             } else {
                 ui.colored_label(Color32::LIGHT_RED, &c.error);
             }
-            return;
+            return None;
         };
         ui.label("Se guarda un archivo nuevo. A y B no se modifican.");
         ui.add_space(6.);
@@ -471,7 +506,8 @@ impl App {
             ui.label("Elige las pistas: no se pudo reconocer la que estás midiendo.");
         }
         let mut chosen = None;
-        ScrollArea::vertical().max_height(230.).show(ui, |ui| {
+        // La ventana no se ensancha: un título muy largo se alcanza desplazando.
+        ScrollArea::horizontal().show(ui, |ui| {
             Grid::new("pistas de B").striped(true).show(ui, |ui| {
                 for h in ["Pista", "Idioma", "Nombre", "Predeterminada"] {
                     ui.small(h);
@@ -600,11 +636,15 @@ impl App {
                 c.agreed = if sure { doubts.clone() } else { vec![] };
             }
         }
-        let sure = doubts.is_empty() || c.agreed == doubts;
-        if !c.error.is_empty() {
-            ui.colored_label(Color32::LIGHT_RED, &c.error);
-        }
-        ui.add_space(6.);
+        Some(doubts.is_empty() || c.agreed == doubts)
+    }
+    /// Pie de la ventana: Crear y por qué no se puede todavía.
+    fn launch(&mut self, ui: &mut Ui, sync: remux::Sync, sure: Option<bool>) {
+        let c = &mut self.creator;
+        let (Some([a, b]), Some(sure)) = (&c.sources, sure) else {
+            ui.add_enabled(false, main_button("Crear"));
+            return;
+        };
         let tracks: Vec<_> = c
             .rows
             .iter()
@@ -617,27 +657,29 @@ impl App {
             })
             .collect();
         let ready = !tracks.is_empty() && tracks.iter().all(|t| valid(&t.language)) && sure;
-        ui.horizontal(|ui| {
-            if ui.add_enabled(ready, main_button("Crear")).clicked() {
-                let plan = Plan {
-                    a: a.clone(),
-                    b: b.clone(),
-                    sync,
-                    tracks: tracks.clone(),
-                    output: c.output.clone(),
-                };
-                let tool = c.tool.clone().flatten().unwrap_or_default();
-                match remux::start(&tool, plan) {
-                    Ok(job) => c.job = Some(job),
-                    Err(e) => c.error = format!("{e:#}"),
-                }
+        if ui.add_enabled(ready, main_button("Crear")).clicked() {
+            let plan = Plan {
+                a: a.clone(),
+                b: b.clone(),
+                sync,
+                tracks: tracks.clone(),
+                output: c.output.clone(),
+            };
+            let tool = c.tool.clone().flatten().unwrap_or_default();
+            match remux::start(&tool, plan) {
+                Ok(job) => c.job = Some(job),
+                Err(e) => c.error = format!("{e:#}"),
             }
-            if tracks.is_empty() {
-                ui.label("Elige al menos una pista de B.");
-            } else if !ready && sure {
-                ui.label("Revisa el código de idioma.");
-            }
-        });
+        }
+        if !c.error.is_empty() {
+            brief(ui, RichText::new(&c.error).color(Color32::LIGHT_RED));
+        } else if tracks.is_empty() {
+            brief(ui, "Elige al menos una pista de B.");
+        } else if !sure {
+            brief(ui, "Para crear, marca «Lo sé» bajo los avisos.");
+        } else if !ready {
+            brief(ui, "Revisa el código de idioma.");
+        }
     }
 }
 
@@ -786,6 +828,69 @@ mod tests {
         // Sin mkvmerge de verdad: solo importa que se abra y pida las pistas.
         click(&mut app, pos2(40., 22.));
         assert!(app.creator.open && app.creator.files[1] == Path::new("B.mkv"));
+    }
+    // Tamaño de la ventana y lugar del botón Crear, ya estable.
+    fn window(app: &mut App, ctx: &Context, screen: Vec2) -> (Rect, Rect) {
+        let mut button = Rect::NOTHING;
+        for _ in 0..4 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
+            out.textures_delta.clear();
+            let found = crate::ui::tests::texts(&out);
+            let found = found.iter().find(|t| t.text == "Crear");
+            button = found.map_or(Rect::NOTHING, |t| t.rect);
+        }
+        let area = ctx.memory(|m| m.area_rect(Id::unique("ventana crear mkv")));
+        (area.expect("sin ventana"), button)
+    }
+    #[test]
+    fn la_ventana_no_cambia_de_tamano() {
+        for screen in [vec2(1540., 820.), vec2(1100., 680.), vec2(1100., 400.)] {
+            let mut app = app();
+            load(&mut app);
+            let ctx = Context::default();
+            let first = window(&mut app, &ctx, screen);
+            let all = Rect::from_min_size(Pos2::ZERO, screen);
+            assert!(all.contains_rect(first.0), "{first:?}");
+            assert!(first.0.contains_rect(first.1), "{first:?}");
+            assert!(first.0.width() >= 680. && first.0.width() < 720.);
+            let changes: [fn(&mut App); 7] = [
+                |app| app.creator.rows[1].on = true,
+                |app| app.creator.error = "No hay espacio ".repeat(30),
+                |app| app.creator.rows.iter_mut().for_each(|r| r.on = false),
+                |app| {
+                    let c = &mut app.creator;
+                    for i in 0..20 {
+                        c.rows.push(Row {
+                            entry: entry(20 + i, Kind::Subtitle, i as usize, "S_TEXT/UTF8"),
+                            on: true,
+                            language: "spa".into(),
+                            name: String::new(),
+                            default: false,
+                        });
+                    }
+                },
+                |app| {
+                    app.points = [(30., 928.8), (150., 5843.9), (270., 10758.9)]
+                        .map(|(t, d)| (t, d, Some(0.9)))
+                        .to_vec()
+                },
+                |app| app.comparison.cuts = Some("El offset cambia".into()),
+                // Leyendo las pistas.
+                |app| {
+                    app.comparison.cuts = None;
+                    app.creator.sources = None;
+                    app.creator.error.clear();
+                },
+            ];
+            for (k, change) in changes.into_iter().enumerate() {
+                change(&mut app);
+                assert_eq!(window(&mut app, &ctx, screen), first, "{screen:?} {k}");
+            }
+        }
     }
     #[test]
     fn idiomas() {
