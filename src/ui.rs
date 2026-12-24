@@ -1635,9 +1635,7 @@ impl App {
                 area(ui, size, Layout::top_down(Align::Min), |ui| {
                     ScrollArea::vertical().auto_shrink(false).show(ui, content)
                 });
-                line(ui, |ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), theme::github)
-                });
+                line(ui, |ui| self.look.foot(ui));
             });
         // Ese clic puede abrir otro archivo: guardar antes lo recién ajustado.
         if ui.input(|i| i.pointer.any_released()) {
@@ -1761,7 +1759,7 @@ pub fn run(paths: Vec<String>) -> Result<()> {
         "mkv-offset",
         options,
         Box::new(move |cc| {
-            theme::install(&cc.egui_ctx, app.look.dark);
+            theme::install(&cc.egui_ctx, app.look.settings.dark);
             Ok(Box::new(app))
         }),
     )
@@ -1893,7 +1891,7 @@ mod tests {
     }
     fn draw(app: &mut App, size: Vec2, pointer: Option<Pos2>) -> Vec<Text> {
         let ctx = Context::default();
-        theme::install(&ctx, app.look.dark);
+        theme::install(&ctx, app.look.settings.dark);
         let mut all = vec![];
         for _ in 0..4 {
             let input = RawInput {
@@ -2018,7 +2016,7 @@ mod tests {
             let names = ["a.mkv", "b.mkv"];
             let opened = |names| {
                 let mut app = opened(names);
-                app.look.dark = dark;
+                app.look.settings.dark = dark;
                 app
             };
             let mut app = opened(names);
@@ -2026,7 +2024,7 @@ mod tests {
             let base = still(&all, size, "inicio");
             // Con el otro tema nada se mueve: solo cambia el texto del botón.
             assert!(all.iter().any(|t| t.text == THEME[usize::from(dark)]));
-            app.look.dark = !dark;
+            app.look.settings.dark = !dark;
             let mut other = still(&draw(&mut app, size, None), size, "otro tema");
             let (here, there) = (base.last().unwrap().1, other.pop().unwrap().1);
             assert!((here.center() - there.center()).length() < 1.);
@@ -2078,7 +2076,7 @@ mod tests {
             let all = draw(&mut app, size, Some(pointer));
             assert_eq!(still(&all, size, "puntero"), base);
             let mut app = App::default();
-            app.look.dark = dark;
+            app.look.settings.dark = dark;
             let all = draw(&mut app, size, None);
             assert_eq!(still(&all, size, "vacío"), base);
         }
@@ -2088,7 +2086,7 @@ mod tests {
         for (size, dark) in SCREENS {
             let long = "Una película con un nombre larguísimo ".repeat(6) + ".mkv";
             let mut app = opened(["a.mkv", &long]);
-            app.look.dark = dark;
+            app.look.settings.dark = dark;
             let all = draw(&mut app, size, None);
             let left = |name: &str| {
                 let found = all.iter().filter(|t| t.text == name);

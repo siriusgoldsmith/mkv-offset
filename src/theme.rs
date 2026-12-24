@@ -1,6 +1,6 @@
 // Colores de los dos temas y el tema elegido, que se recuerda entre sesiones.
 use super::*;
-use std::{fs, io::Write, path::Path};
+use crate::{lang::Lang, settings::Settings};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Palette {
@@ -125,47 +125,51 @@ pub(super) fn install(ctx: &Context, dark: bool) {
 /// Ancho del botón: en él caben los dos textos.
 pub(super) const WIDTH: f32 = 110.;
 
-/// Tema elegido. Sin archivo no se guarda nada: así corren las pruebas.
+/// Tema e idioma elegidos.
 #[derive(Default)]
 pub(super) struct Choice {
-    pub dark: bool,
-    file: Option<PathBuf>,
+    pub settings: Settings,
     // Tema que ya tiene la barra de título.
     native: Option<bool>,
 }
 impl Choice {
     pub fn open() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")));
-        base.map_or_else(Self::default, |b| {
-            Self::at(b.join("mkv-offset").join("ajustes.json"))
-        })
-    }
-    pub fn at(file: PathBuf) -> Self {
-        let value = fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
         Self {
-            dark: value.is_some_and(|v| v["oscuro"] == true),
-            file: Some(file),
+            settings: Settings::open(),
             native: None,
         }
     }
     fn toggle(&mut self, ctx: &Context) {
-        self.dark = !self.dark;
-        install(ctx, self.dark);
+        self.settings.dark = !self.settings.dark;
+        install(ctx, self.settings.dark);
         ctx.request_repaint();
-        // Si no se puede guardar, el tema cambia igual.
-        if let Some(file) = &self.file {
-            let _ = store(file, self.dark);
+        self.settings.save();
+    }
+    /// Pie del panel: idioma a la izquierda y GitHub a la derecha.
+    pub fn foot(&mut self, ui: &mut Ui) {
+        let now = self.settings.lang;
+        let mut lang = now;
+        ComboBox::from_id_salt("idioma")
+            .width(WIDTH)
+            .selected_text(now.name())
+            .show_ui(ui, |ui| {
+                for l in Lang::ALL {
+                    ui.selectable_value(&mut lang, l, l.name());
+                }
+            })
+            .response
+            .on_hover_text("Idioma / Language");
+        if lang != now {
+            self.settings.speak(lang);
+            ui.ctx().request_repaint();
         }
+        ui.with_layout(Layout::right_to_left(Align::Center), github);
     }
     /// La barra de título sigue al tema. En oscuro el fondo es el de siempre.
     pub fn sync(&mut self, ui: &Ui) {
-        if self.native != Some(self.dark) {
-            self.native = Some(self.dark);
-            let theme = if self.dark {
+        if self.native != Some(self.settings.dark) {
+            self.native = Some(self.settings.dark);
+            let theme = if self.settings.dark {
                 SystemTheme::Dark
             } else {
                 SystemTheme::Light
@@ -180,7 +184,7 @@ impl Choice {
     }
     /// Dice a qué tema cambia.
     pub fn button(&mut self, ui: &mut Ui) {
-        let name = if self.dark {
+        let name = if self.settings.dark {
             "Modo claro"
         } else {
             "Modo oscuro"
@@ -190,28 +194,9 @@ impl Choice {
         }
     }
 }
-// Escribir aparte y renombrar: nunca queda un archivo a medias.
-fn store(file: &Path, dark: bool) -> Result<()> {
-    if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    // Otra ventana puede estar guardando a la vez.
-    let temp = file.with_extension(format!("{}.tmp", std::process::id()));
-    let result = (|| -> Result<()> {
-        let mut f = fs::File::create(&temp)?;
-        f.write_all(serde_json::json!({ "oscuro": dark }).to_string().as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        Ok(fs::rename(&temp, file)?)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
 
 const GITHUB: &str = "https://github.com/siriusgoldsmith";
-pub(super) fn github(ui: &mut Ui) {
+fn github(ui: &mut Ui) {
     ui.hyperlink_to("GitHub", GITHUB).on_hover_text(GITHUB);
 }
 /// Abre en el navegador el link pulsado. La feature `links` de eframe haría lo mismo con 28
@@ -251,7 +236,6 @@ fn browse(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::tests::Dir;
     use crate::ui::tests::{opened, texts};
     use eframe::egui::Event as Input;
 
@@ -331,37 +315,10 @@ mod tests {
         assert_eq!(DARK.level(255), Color32::from_rgb(252, 254, 193));
     }
     #[test]
-    fn ajustes() {
-        let dir = Dir::new("ajustes");
-        let file = dir.0.join("datos").join("ajustes.json");
-        let ctx = Context::default();
-        let mut c = Choice::at(file.clone());
-        assert!(!c.dark && !file.exists());
-        c.toggle(&ctx);
-        assert_eq!(fs::read_to_string(&file).unwrap(), r#"{"oscuro":true}"#);
-        assert!(Choice::at(file.clone()).dark);
-        c.toggle(&ctx);
-        assert!(!Choice::at(file.clone()).dark);
-        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
-        for bad in ["", "{\"oscuro\":tr", "[]", "{\"oscuro\":\"sí\"}"] {
-            fs::write(&file, bad).unwrap();
-            assert!(!Choice::at(file.clone()).dark, "{bad}");
-        }
-        // Donde no se puede escribir, el tema cambia igual y no queda nada suelto.
-        fs::remove_file(&file).unwrap();
-        fs::create_dir(&file).unwrap();
-        let mut c = Choice::at(file.clone());
-        c.toggle(&ctx);
-        assert!(c.dark && file.is_dir());
-        assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
-        // Las demás pruebas no tienen dónde guardar.
-        assert!(App::default().look.file.is_none());
-    }
-    #[test]
     fn boton_barra_de_titulo_y_link() {
         let ctx = Context::default();
         let mut app = opened(["a.mkv", "b.mkv"]);
-        install(&ctx, app.look.dark);
+        install(&ctx, app.look.settings.dark);
         let mut frame = |events: Vec<Input>| {
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100., 680.))),
