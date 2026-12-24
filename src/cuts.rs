@@ -13,7 +13,7 @@ const JUMP: f64 = 40.;
 const NEAR: f64 = JUMP / 2.;
 /// Por debajo de esto un punto no cuenta ni a favor ni en contra. Medido en 8 pares reales:
 /// mismo idioma ≥ 0,59, películas distintas ≤ 0,013, doblajes distintos 0,004–0,28.
-const LOW: f64 = 0.12;
+pub const LOW: f64 = 0.12;
 const WINDOW: f64 = 30.;
 /// Cuando el tramo dudoso es así de corto se compara segundo a segundo.
 const FINE: f64 = 20.;

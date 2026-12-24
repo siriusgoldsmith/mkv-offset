@@ -38,6 +38,10 @@ impl Cuts {
     pub fn stop(&mut self) {
         self.job = None;
     }
+    /// Ya se comprobó con el audio que estos puntos son velocidad y no un corte.
+    pub fn drift(&self, points: &[Point]) -> bool {
+        self.points == points && matches!(self.verdict, Some(Verdict::Drift))
+    }
     // Lo recuperado no lanza una búsqueda por su cuenta al abrir los archivos.
     pub fn recover(&mut self, points: &[Point], text: Option<String>) {
         *self = Self {
