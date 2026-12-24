@@ -1,6 +1,9 @@
 // Recuperar y guardar la medición del par abierto.
 use super::*;
-use crate::memory::{Entry, Ident, Store};
+use crate::{
+    lang::{Say, say, t},
+    memory::{Entry, Ident, Store},
+};
 
 #[derive(Default)]
 pub(super) struct Recall {
@@ -10,7 +13,7 @@ pub(super) struct Recall {
     files: Option<[Ident; 2]>,
     search: Option<Receiver<Option<Entry>>>,
     saved: Option<Entry>,
-    pub notice: Option<String>,
+    pub notice: Option<Say>,
     // Para que deshacer un Descartar devuelva también los puntos.
     discarded: Option<Entry>,
 }
@@ -26,8 +29,17 @@ impl Recall {
         self.discarded = None;
     }
 }
+// Mientras `memory` guarde un solo texto, se guarda el del idioma activo.
+impl From<Say> for String {
+    fn from(s: Say) -> Self {
+        s.to_string()
+    }
+}
+fn saved_text(e: &Entry) -> Option<Say> {
+    e.cuts.as_ref().map(|c| Say::of(|| c.to_string()))
+}
 impl App {
-    fn cut_text(&self) -> Option<&String> {
+    fn cut_text(&self) -> Option<&Say> {
         self.comparison.cuts.as_ref().or(self.cuts.text())
     }
     fn unchanged(&self, e: &Entry) -> bool {
@@ -35,7 +47,7 @@ impl App {
             && e.points == self.points
             && e.tracks == self.slots.each_ref().map(|s| s.index)
             && e.subs == self.slots.each_ref().map(|s| s.sub)
-            && e.cuts.as_ref() == self.cut_text()
+            && e.cuts.as_deref() == self.cut_text().map(|s| &**s)
             && e.film.as_ref() == self.saved_film()
     }
     /// Se llama en cada cuadro. `now` guarda sin esperar a que el offset se asiente.
@@ -99,7 +111,7 @@ impl App {
             subs: self.slots.each_ref().map(|s| s.sub),
             offset: self.offset,
             points: self.points.clone(),
-            cuts: self.cut_text().cloned(),
+            cuts: self.cut_text().cloned().map(Into::into),
             film: self.saved_film().cloned(),
         };
         let store = self.recall.store.as_ref().unwrap();
@@ -135,14 +147,15 @@ impl App {
         self.offset = e.offset;
         self.history.commit(self.offset);
         self.confidence = None;
-        self.put_back(e.points.clone(), e.cuts.clone(), e.film.clone());
+        self.put_back(e.points.clone(), saved_text(&e), e.film.clone());
         let n = match e.points.len() {
-            0 => String::new(),
-            1 => " y 1 punto".into(),
-            n => format!(" y {n} puntos"),
+            0 => Say::default(),
+            1 => say!(" y 1 punto", " and 1 point"),
+            n => say!(" y {n} puntos", " and {n} points"),
         };
-        self.recall.notice = Some(format!(
+        self.recall.notice = Some(say!(
             "Se recuperó la medición anterior: {:+.2} ms{n}",
+            "Previous measurement restored: {:+.2} ms{n}",
             e.offset
         ));
         self.recall.saved = Some(e);
@@ -155,16 +168,22 @@ impl App {
         let [mut hide, mut discard] = [false; 2];
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             hide = ui
-                .small_button("Ocultar")
-                .on_hover_text("Conserva la medición y quita este aviso")
+                .small_button(t!("Ocultar", "Hide"))
+                .on_hover_text(t!(
+                    "Conserva la medición y quita este aviso",
+                    "Keeps the measurement and hides this notice"
+                ))
                 .clicked();
             discard = ui
-                .small_button("Descartar")
-                .on_hover_text("Vuelve a 0 ms sin puntos y borra lo guardado de este par")
+                .small_button(t!("Descartar", "Discard"))
+                .on_hover_text(t!(
+                    "Vuelve a 0 ms sin puntos y borra lo guardado de este par",
+                    "Goes back to 0 ms with no points and deletes what was saved for this pair"
+                ))
                 .clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let color = palette(ui).a;
-                brief(ui, RichText::new(text).color(color))
+                brief(ui, RichText::new(&**text).color(color))
             });
         });
         if hide {
@@ -178,7 +197,7 @@ impl App {
     fn put_back(
         &mut self,
         points: Vec<crate::memory::Point>,
-        cuts: Option<String>,
+        cuts: Option<Say>,
         film: Option<crate::memory::Film>,
     ) {
         self.points = points;
@@ -194,14 +213,15 @@ impl App {
         if self.points.is_empty()
             && let Some(e) = self.recall.discarded.take_if(|e| e.offset == self.offset)
         {
-            self.put_back(e.points, e.cuts, e.film);
+            let cuts = saved_text(&e);
+            self.put_back(e.points, cuts, e.film);
         }
     }
     fn discard_recovered(&mut self) {
         self.recall.discarded = self.recall.saved.take().map(|e| Entry {
             offset: self.offset,
             points: self.points.clone(),
-            cuts: self.cut_text().cloned(),
+            cuts: self.cut_text().cloned().map(Into::into),
             film: self.saved_film().cloned(),
             ..e
         });
@@ -309,7 +329,7 @@ mod tests {
             kind: crate::memory::Kind::Fixed,
             sure: false,
             offset: Some(500.),
-            text: "Parece offset fijo".into(),
+            text: say!("Parece offset fijo", "Looks like a fixed offset").into(),
         };
         {
             let mut app = open(&dir);
@@ -338,7 +358,7 @@ mod tests {
         app.slots[1].sub = Some(1);
         app.slots[0].sub = Some(0);
         app.offset = -300.;
-        app.comparison.cuts = Some("El offset cambia: …".into());
+        app.comparison.cuts = Some(say!("El offset cambia: …", "The offset changes: …"));
         app.sync_memory(true);
         drop(app);
         let mut app = open(&dir);

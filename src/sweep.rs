@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     cuts::Outcome,
+    lang::{Say, say, t, tf},
     memory::{Film, Point},
     survey::{self, Control, Report, Verdict},
 };
@@ -69,7 +70,7 @@ struct Note {
 struct State {
     points: Vec<Point>,
     cuts: breaks::Cuts,
-    subs: Option<String>,
+    subs: Option<Say>,
     note: Option<Note>,
 }
 /// Paso del historial que aplicó una medición. Guarda el otro lado: lo de antes si está
@@ -100,26 +101,40 @@ impl App {
         if let Some(job) = &self.sweep.job {
             let c = &job.control;
             let text: String = if c.searching.load(Relaxed) {
-                "Buscando dónde cambia el offset".into()
+                t!(
+                    "Buscando dónde cambia el offset",
+                    "Finding where the offset changes"
+                )
+                .into()
             } else {
                 match c.found.load(Relaxed) {
-                    1 => "Midiendo la película · 1 punto".into(),
-                    n => format!("Midiendo la película · {n} puntos"),
+                    1 => t!(
+                        "Midiendo la película · 1 punto",
+                        "Measuring movie · 1 point"
+                    )
+                    .into(),
+                    n => tf!(
+                        "Midiendo la película · {n} puntos",
+                        "Measuring movie · {n} points"
+                    ),
                 }
             };
             let part = ProgressBar::new(c.percent.load(Relaxed).min(100) as f32 / 100.);
             // Lo que quede de la fila, con sitio para Cancelar.
             let width = (ui.available_width() - 72.).clamp(60., 255.);
             bar(ui, part.animate(true), width, &text);
-            if ui.button("Cancelar").clicked() {
+            if ui.button(t!("Cancelar", "Cancel")).clicked() {
                 self.end_sweep();
             }
         } else if ui
             .add_enabled(
                 self.ready() && self.pending.is_none() && self.preparing.is_none(),
-                Button::new("Medir toda la película"),
+                button(ui, say!("Medir toda la película", "Measure whole movie")),
             )
-            .on_hover_text("Mide 10 puntos repartidos y dice si sirve un solo offset")
+            .on_hover_text(t!(
+                "Mide 10 puntos repartidos y dice si sirve un solo offset",
+                "Measures 10 points across the movie and tells you if one offset works"
+            ))
             .clicked()
         {
             self.start_sweep();
@@ -201,7 +216,12 @@ impl App {
         let result = loop {
             match job.rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => break Err(anyhow::anyhow!("la medición se interrumpió")),
+                Err(_) => {
+                    break Err(anyhow::anyhow!(say!(
+                        "la medición se interrumpió",
+                        "the measurement was interrupted"
+                    )));
+                }
                 Ok(Ok(Found::Block(side, i, b, analysis))) => {
                     let s = &mut self.slots[side];
                     if s.pyramids.get(i).is_some_and(Option::is_none) {
@@ -216,28 +236,30 @@ impl App {
         self.apply_sweep(result);
     }
     fn apply_sweep(&mut self, result: Result<Report>) {
-        let fail = |text| Note {
+        let fail = |text: Say| Note {
             points: self.points.clone(),
             film: Film {
                 kind: Kind::Failed,
                 sure: false,
                 offset: None,
-                text,
+                text: text.into(),
             },
         };
         let report = match result {
             Ok(r) => r,
             Err(e) => {
-                self.sweep.note = Some(fail(format!("No se pudo medir: {e:#}")));
+                self.sweep.note = Some(fail(say!(
+                    "No se pudo medir: {e:#}",
+                    "Could not measure: {e:#}"
+                )));
                 return;
             }
         };
-        let mut text = report.text();
+        let mut text = Say::of(|| report.text().to_string());
         if matches!(report.verdict, Verdict::Unclear(_)) && report.points.len() < survey::FEW {
             self.sweep.note = Some(fail(text));
             return;
         }
-        let count = report.count();
         let (mut offset, mut fixed) = (self.offset, None);
         let (kind, outcome) = match report.verdict {
             Verdict::Fixed(d) => {
@@ -247,20 +269,29 @@ impl App {
                 (Kind::Fixed, None)
             }
             Verdict::Speed(f) => {
-                let name = if report.sure {
-                    "Velocidad distinta"
-                } else {
-                    "Parece velocidad distinta"
-                };
-                text = format!("{name}: un offset fijo no sirve. {count}");
+                text = Say::of(|| {
+                    let name = if report.sure {
+                        t!("Velocidad distinta", "Different speed")
+                    } else {
+                        t!("Parece velocidad distinta", "Looks like a different speed")
+                    };
+                    let count = report.count();
+                    tf!(
+                        "{name}: un offset fijo no sirve. {count}",
+                        "{name}: a fixed offset will not work. {count}"
+                    )
+                });
                 let unknown = f.suggested_ratio.is_none();
-                (Kind::Speed, unknown.then_some(Outcome::Drift))
+                (Kind::Speed, unknown.then_some(Outcome::Drift.into()))
             }
-            Verdict::Cuts(s, rough) => (Kind::Cuts, Some(Outcome::Cuts(s, rough))),
+            Verdict::Cuts(s, rough) => (Kind::Cuts, Some(Outcome::Cuts(s, rough).into())),
             Verdict::Unclear(_) => {
                 // El porqué ya va en el veredicto: debajo no se repite.
-                let why = "No hay un solo offset que sirva para toda la película";
-                (Kind::Unclear, Some(Outcome::Unclear(why.into())))
+                let why = say!(
+                    "No hay un solo offset que sirva para toda la película",
+                    "No single offset works for the whole movie"
+                );
+                (Kind::Unclear, Some(breaks::Verdict::Unclear(why)))
             }
         };
         let points = report.points;
@@ -274,7 +305,7 @@ impl App {
                 kind,
                 sure: report.sure,
                 offset: fixed,
-                text,
+                text: text.into(),
             },
         });
         let mut state = State {
@@ -353,7 +384,7 @@ impl App {
             Kind::Unclear | Kind::Failed => look.error,
             _ => look.b,
         };
-        ui.colored_label(color, &film.text);
+        ui.colored_label(color, &*film.text);
         Some(film.kind)
     }
     /// Veredicto que se recuerda junto con los puntos.
@@ -512,7 +543,10 @@ pub(super) mod tests {
     #[test]
     fn cortes_con_el_mismo_offset_son_un_paso() {
         let mut app = manual();
-        let before = Some("El offset cambia: antes".to_owned());
+        let before = Some(say!(
+            "El offset cambia: antes",
+            "The offset changes: before"
+        ));
         app.cuts.recover(&MANUAL, before.clone());
         deliver(&mut app, cut());
         assert_eq!((app.offset, app.points.len()), (100., 3));
@@ -596,8 +630,11 @@ pub(super) mod tests {
         let mut app = manual();
         app.history.commit(100.);
         let few = || {
-            let why = "solo 2 de 10 puntos son fiables".to_owned();
-            report(Verdict::Unclear(why), &[(20., 0.), (90., 9.)])
+            let why = say!(
+                "solo 2 de 10 puntos son fiables",
+                "only 2 of 10 points are reliable"
+            );
+            report(Verdict::Unclear(why.into()), &[(20., 0.), (90., 9.)])
         };
         deliver(&mut app, few());
         assert_eq!((app.offset, &app.points[..]), (100., &MANUAL[..]));
@@ -609,7 +646,10 @@ pub(super) mod tests {
         assert_eq!((app.history.done.len(), app.points.len()), (1, 2));
         // Con puntos suficientes sí se aplican, y es un paso.
         let points = [(20., 0.), (90., 900.), (200., 300.)];
-        deliver(&mut app, report(Verdict::Unclear("así".into()), &points));
+        deliver(
+            &mut app,
+            report(Verdict::Unclear(say!("así", "like this").into()), &points),
+        );
         assert_eq!((app.offset, app.points.len()), (100., 3));
         assert!(!app.cuts.busy());
         let s = text(&mut app);
@@ -728,7 +768,7 @@ pub(super) mod tests {
         check(&app, None, [Some(t), None], [true, false]);
         check(&app, None, [None; 2], [false; 2]);
         check(&app, Some([t; 2]), [None; 2], [true; 2]);
-        app.slots[0].error = "falló".into();
+        app.slots[0].error = say!("falló", "failed");
         check(&app, Some([t; 2]), [None; 2], [false, true]);
         app.slots[0].error.clear();
         app.slots[0].all = true;

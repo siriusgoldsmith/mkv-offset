@@ -1,5 +1,8 @@
 use super::*;
-use crate::playback::{Backend, Loop, Movie, Output};
+use crate::{
+    lang::{Say, say, t},
+    playback::{Backend, Loop, Movie, Output},
+};
 use std::time::Instant;
 
 #[derive(Default)]
@@ -12,7 +15,7 @@ struct Screen {
     wanted: Option<(f64, Instant)>,
     policy: crate::playback::Presentation,
     picture: Option<(TextureHandle, f64)>,
-    error: Option<String>,
+    error: Option<Say>,
 }
 impl Screen {
     fn open(&mut self, slot: &Slot, v: &crate::probe::Video, at: f64, t: f64, width: usize) {
@@ -23,7 +26,7 @@ impl Screen {
                 self.anchor = t;
                 self.error = None;
             }
-            Err(e) => self.error = Some(format!("{e:#}")),
+            Err(e) => self.error = Some(Say::of(|| format!("{e:#}"))),
         }
     }
     fn show(&mut self, ui: &mut Ui, f: crate::video::Frame) {
@@ -51,7 +54,7 @@ pub(super) struct Transport {
     volume: f32,
     pub loading: bool,
     pending: Option<Instant>,
-    pub error: String,
+    pub error: Say,
     // Duración del tramo que se repite y, mientras suena, dónde va el cabezal.
     pub seconds: f64,
     pub looping: Option<f64>,
@@ -66,7 +69,7 @@ impl Default for Transport {
             volume: 0.65,
             loading: false,
             pending: None,
-            error: String::new(),
+            error: Say::default(),
             seconds: 3.,
             looping: None,
         }
@@ -91,7 +94,7 @@ impl Transport {
     }
     fn fail(&mut self, e: anyhow::Error) {
         self.stop();
-        self.error = format!("No se pudo reproducir: {e:#}");
+        self.error = say!("No se pudo reproducir: {e:#}", "Could not play: {e:#}");
     }
     pub fn tick(&mut self, ctx: &Context, center: &mut f64) {
         if let Some(b) = &self.backend {
@@ -150,7 +153,10 @@ impl Transport {
                 if let Some(target) = seek {
                     screen.open(slot, &v, target, t, width);
                 } else if ended && screen.picture.is_none() {
-                    screen.error = Some("ffmpeg no entregó cuadros de video".into());
+                    screen.error = Some(say!(
+                        "ffmpeg no entregó cuadros de video",
+                        "ffmpeg returned no video frames"
+                    ));
                 }
             }
         } else if !playing {
@@ -188,7 +194,10 @@ impl Transport {
                     screen.show(ui, f);
                     screen.fresh = false;
                 } else if m.ended {
-                    screen.error = Some("ffmpeg no entregó cuadros de video".into());
+                    screen.error = Some(say!(
+                        "ffmpeg no entregó cuadros de video",
+                        "ffmpeg returned no video frames"
+                    ));
                 } else {
                     ui.ctx().request_repaint_after(Duration::from_millis(15));
                 }
@@ -196,8 +205,8 @@ impl Transport {
         }
         let image = screen.picture.as_ref().map(|(t, pts)| (t.id(), *pts));
         let (warn, note) = match &screen.error {
-            Some(e) => (true, e.as_str()),
-            None if image.is_none() => (false, "Cargando…"),
+            Some(e) => (true, &**e),
+            None if image.is_none() => (false, t!("Cargando…", "Loading…")),
             None => (false, ""),
         };
         slot.picture_rect = picture(ui, Some(&v), image, warn, note);
@@ -216,7 +225,7 @@ impl App {
         anyhow::ensure!(
             !self.slots[0].info.tracks.is_empty()
                 || (!self.sub_mode() && !self.slots[1].info.tracks.is_empty()),
-            "Abre una pista de audio"
+            say!("Abre una pista de audio", "Open an audio track")
         );
         let mut backend = (self.play.factory)(self.center)?;
         backend.controls(
@@ -240,7 +249,7 @@ impl App {
         self.play.error.clear();
         anyhow::ensure!(
             self.audible().iter().any(Option::is_some),
-            "Abre una pista de audio"
+            say!("Abre una pista de audio", "Open an audio track")
         );
         self.play.backend = Some((self.play.factory)(self.center)?);
         self.play.looping = Some(self.center - self.play.seconds / 2.);
@@ -289,14 +298,22 @@ impl App {
         let key = free && ui.input(|i| i.key_pressed(Key::Space));
         let again = free && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::R));
         line(ui, |ui| {
-            let name = if active { "Pausa" } else { "Reproducir" };
+            let name = if active {
+                t!("Pausa", "Pause")
+            } else {
+                t!("Reproducir", "Play")
+            };
             if fixed(ui, 84., Button::new(name)).clicked() || key {
                 self.toggle();
                 ui.ctx().request_repaint();
             }
+            let again_button = button(ui, say!("Repetir tramo", "Loop section"));
             if ui
-                .add(Button::new("Repetir tramo").selected(self.play.looping.is_some()))
-                .on_hover_text("Repite unos segundos alrededor del centro mientras ajustas B (R)")
+                .add(again_button.selected(self.play.looping.is_some()))
+                .on_hover_text(t!(
+                    "Repite unos segundos alrededor del centro mientras ajustas B (R)",
+                    "Repeats a few seconds around the center while you adjust B (R)"
+                ))
                 .clicked()
                 || again
             {
@@ -304,10 +321,17 @@ impl App {
                 ui.ctx().request_repaint();
             }
             let seconds = DragValue::new(&mut self.play.seconds).range(1.0..=10.);
-            fixed(ui, 50., seconds.speed(0.05).max_decimals(1).suffix(" s"))
-                .on_hover_text("Duración del tramo que se repite");
-            ui.label("Suena");
-            let modes = ["A", "B", "A izq. + B der.", "Mezcla A+B"];
+            fixed(ui, 50., seconds.speed(0.05).max_decimals(1).suffix(" s")).on_hover_text(t!(
+                "Duración del tramo que se repite",
+                "Length of the looped section"
+            ));
+            tag(ui, say!("Suena", "Listen to"));
+            let modes = [
+                "A",
+                "B",
+                t!("A izq. + B der.", "A left + B right"),
+                t!("Mezcla A+B", "Mix A+B"),
+            ];
             let subs = self.sub_mode();
             cell(ui, 130., |ui| {
                 ui.add_enabled_ui(!subs, |ui| {
@@ -323,7 +347,7 @@ impl App {
             });
             ui.add(
                 Slider::new(&mut self.play.volume, 0.0..=1.0)
-                    .text("Volumen")
+                    .text(t!("Volumen", "Volume"))
                     .show_value(false),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
