@@ -96,7 +96,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - De arriba abajo: A y B (mismas columnas; la última es el estado: duración, avance o error), vista, análisis, línea de tiempo, reproducción, offset (botones simétricos alrededor del valor, que queda bajo la línea central), medición, avisos, resultados y Crear MKV. La línea de tiempo toma el alto que sobra (mínimo 176 px); lo de abajo mide siempre lo mismo.
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
 - El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
-- La ventana Crear MKV mide 694×440, menos si no cabe, con el pie siempre abajo.
+- La ventana Crear MKV mide 694×540, menos si no cabe, con el pie siempre abajo. Las tablas de A y de B tienen las mismas columnas.
 - `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados.
 
 ### Vistas de los carriles
@@ -241,11 +241,11 @@ Medido en 50 pares de pistas de 26 archivos, 6 puntos cada uno, ventana 60 s y r
 
 `remux.rs` (lógica y CLI), `remux/judge.rs` (qué se permite según la medición) y `remux_view.rs` (vista). Usa `mkvmerge`, sin shell.
 
-- **Contenido:** todo lo de A con sus marcas, más las pistas elegidas de B con `--sync TID:d` (o `TID:d,o/p` en subtítulos con otra velocidad). El TID sale de `mkvmerge -J`.
+- **Contenido:** lo de A con sus marcas, salvo los audios y subtítulos que se quiten (`Plan::without`, `--drop` en la CLI), más las pistas elegidas de B con `--sync TID:d` (o `TID:d,o/p` en subtítulos con otra velocidad). El TID sale de `mkvmerge -J`.
 - **Escritura:** nunca sobre A, B ni un archivo existente, comparando identidades reales. Se comprueba el espacio, se escribe en un `.tmp` propio en la carpeta de destino y se renombra sin reemplazar. Al cancelar, fallar o cerrar se borra solo ese temporal.
 - **Resultado:** código 0 es correcto; 1 vale solo si mkvmerge llegó al 100 % y explicó la advertencia, que se muestra; el resto es error.
 - **Se bloquea** con cortes y mientras se buscan. Con otra velocidad se bloquea solo el audio.
-- **Se pide confirmar** sin medición, con poca confianza, con un offset a mano o distinto de los puntos.
+- **Se pide confirmar** sin medición, con poca confianza, con un offset a mano o distinto de los puntos, y si el archivo nuevo quedaría sin audio.
 - **Proceso:** prioridad baja y dentro de un Job Object, para que mkvmerge no sobreviva al programa.
 
 Error medido entre el offset pedido y el del archivo creado (`tests/remux_sync.rs`, offsets de −1234 a +2500 ms):

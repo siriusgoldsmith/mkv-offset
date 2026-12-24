@@ -30,6 +30,41 @@ fn language(code: &str) -> String {
 fn valid(code: &str) -> bool {
     !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
+// Idioma, Nombre y Predeterminada. La primera columna, Pista, toma el resto.
+const COLUMNS: [f32; 3] = [165., 180., 90.];
+const DEFAULT_HELP: &str =
+    "El reproductor la elige sola. Se quita esa marca a la pista de A del mismo tipo.";
+/// Fila de las tablas de A y de B: las mismas columnas en las dos, digan lo que digan.
+fn cells(ui: &mut Ui, striped: bool, mut add: impl FnMut(&mut Ui, usize)) {
+    if striped {
+        let size = vec2(ui.available_width(), ROW);
+        let rect = Rect::from_min_size(ui.cursor().min, size).expand2(vec2(2., GAP / 2.));
+        let color = ui.visuals().faint_bg_color;
+        ui.painter().rect_filled(rect, 2., color);
+    }
+    line(ui, |ui| {
+        let fixed = COLUMNS.iter().sum::<f32>() + 3. * ui.spacing().item_spacing.x;
+        let first = ui.available_width() - fixed;
+        for (i, width) in [first].into_iter().chain(COLUMNS).enumerate() {
+            cell(ui, width, |ui| add(ui, i));
+        }
+    });
+}
+fn header(ui: &mut Ui) {
+    cells(ui, false, |ui, i| {
+        let text = ["Pista", "Idioma", "Nombre", "Predeterminada"][i];
+        brief(ui, RichText::new(text).small());
+    });
+}
+/// El texto completo al pasar el puntero, si no cabe en `room`.
+fn whole(ui: &Ui, r: Response, text: &str, room: f32) -> Response {
+    let wrap = Some(TextWrapMode::Extend);
+    let g = WidgetText::from(text).into_galley(ui, wrap, f32::INFINITY, TextStyle::Body);
+    if g.size().x <= room {
+        return r;
+    }
+    r.on_hover_text(text).on_disabled_hover_text(text)
+}
 struct Row {
     entry: Entry,
     on: bool,
@@ -38,6 +73,27 @@ struct Row {
     default: bool,
 }
 impl Row {
+    // Audios y subtítulos de un archivo.
+    fn all(s: &Source, on: impl Fn(&Entry) -> bool, default: impl Fn(&Entry) -> bool) -> Vec<Row> {
+        s.tracks
+            .iter()
+            .filter(|t| matches!(t.kind, Kind::Audio | Kind::Subtitle))
+            .map(|t| Row {
+                entry: t.clone(),
+                on: on(t),
+                language: t.language.clone(),
+                name: t.name.clone(),
+                default: default(t),
+            })
+            .collect()
+    }
+    fn check(&mut self, ui: &mut Ui) {
+        let text = self.title();
+        let room = ui.available_width() - ui.spacing().icon_width - ui.spacing().icon_spacing;
+        ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
+        let r = ui.checkbox(&mut self.on, &text);
+        whole(ui, r, &text, room);
+    }
     fn title(&self) -> String {
         let e = &self.entry;
         let kind = if e.kind == Kind::Audio {
@@ -76,6 +132,9 @@ pub(super) struct Creator {
     files: Files,
     load: Option<Receiver<Result<[Source; 2]>>>,
     sources: Option<[Source; 2]>,
+    // Pistas de A: marcadas, las que se copian.
+    kept: Vec<Row>,
+    // Pistas de B: marcadas, las que se agregan.
     rows: Vec<Row>,
     // La pista que se mide no se pudo reconocer en mkvmerge.
     lost: bool,
@@ -123,18 +182,11 @@ impl Creator {
         }
         .map(|t| t.id);
         self.lost = measured.is_none();
-        self.rows = b
-            .tracks
-            .iter()
-            .filter(|t| matches!(t.kind, Kind::Audio | Kind::Subtitle))
-            .map(|t| Row {
-                entry: t.clone(),
-                on: Some(t.id) == measured,
-                language: t.language.clone(),
-                name: t.name.clone(),
-                default: false,
-            })
-            .collect();
+        self.rows = Row::all(b, |t| Some(t.id) == measured, |_| false);
+        // Medir otra pista de B no cambia lo elegido en A.
+        if self.kept.is_empty() {
+            self.kept = Row::all(a, |_| true, |t| t.default);
+        }
     }
 }
 fn plural(n: usize, one: &str, many: &str) -> Option<String> {
@@ -144,12 +196,11 @@ fn plural(n: usize, one: &str, many: &str) -> Option<String> {
         n => Some(format!("{n} {many}")),
     }
 }
+// Lo que se copia de A sin preguntar.
 fn contents(s: &Source) -> String {
-    let count = |k| s.tracks.iter().filter(|t| t.kind == k).count();
+    let videos = s.tracks.iter().filter(|t| t.kind == Kind::Video).count();
     let parts: Vec<_> = [
-        plural(count(Kind::Video), "video", "videos"),
-        plural(count(Kind::Audio), "audio", "audios"),
-        plural(count(Kind::Subtitle), "subtítulo", "subtítulos"),
+        plural(videos, "video", "videos"),
         plural(s.chapters, "capítulo", "capítulos"),
         plural(s.attachments, "adjunto", "adjuntos"),
     ]
@@ -288,7 +339,7 @@ impl App {
                 } else {
                     brief(
                         ui,
-                        "Un archivo nuevo con todo lo de A y las pistas que elijas de B.",
+                        "Un archivo nuevo con las pistas que elijas de A y de B.",
                     );
                 }
             }
@@ -297,7 +348,7 @@ impl App {
             let mut open = true;
             // Anclada al centro, saltaría si cambiara de alto: mide siempre lo mismo.
             let screen = ui.ctx().content_rect();
-            let size = vec2(694., 440.).min(screen.size() - vec2(40., 80.));
+            let size = vec2(694., 540.).min(screen.size() - vec2(40., 80.));
             Window::new("Crear MKV")
                 .id(Id::unique("ventana crear mkv"))
                 .open(&mut open)
@@ -427,6 +478,7 @@ impl App {
         if c.files != files {
             c.files = files.clone();
             c.sources = None;
+            c.kept.clear();
             c.rows.clear();
             c.error.clear();
             c.agreed.clear();
@@ -484,10 +536,43 @@ impl App {
         };
         ui.label("Se guarda un archivo nuevo. A y B no se modifican.");
         ui.add_space(6.);
-        ui.colored_label(ACCENT, "De A se copia todo");
-        ui.label(contents(a));
-        ui.add_space(6.);
         let sync = verdict.sync;
+        ui.colored_label(ACCENT, "De A se copia lo marcado");
+        let always = contents(a);
+        if !always.is_empty() {
+            ui.label(format!("Siempre se copia: {always}"));
+        }
+        if !c.kept.is_empty() {
+            header(ui);
+        }
+        for (i, r) in c.kept.iter_mut().enumerate() {
+            let replaced =
+                (c.rows.iter()).any(|b| b.on && b.default && b.entry.kind == r.entry.kind);
+            cells(ui, i % 2 == 0, |ui, column| {
+                if column == 0 {
+                    return r.check(ui);
+                }
+                ui.add_enabled_ui(r.on, |ui| match column {
+                    1 => {
+                        brief(ui, language(&r.language));
+                    }
+                    2 if r.name.is_empty() => {
+                        brief(ui, RichText::new("Sin nombre").weak());
+                    }
+                    2 => {
+                        brief(ui, &r.name);
+                    }
+                    _ if r.default && replaced => {
+                        ui.label("No")
+                            .on_hover_text("La marca pasa a la pista elegida de B.");
+                    }
+                    _ => {
+                        ui.label(if r.default { "Sí" } else { "No" });
+                    }
+                });
+            });
+        }
+        ui.add_space(6.);
         ui.colored_label(
             GOLD,
             format!(
@@ -508,60 +593,62 @@ impl App {
             ui.label("Elige las pistas: no se pudo reconocer la que estás midiendo.");
         }
         let mut chosen = None;
-        // La ventana no se ensancha: un título muy largo se alcanza desplazando.
-        ScrollArea::horizontal().show(ui, |ui| {
-            Grid::new("pistas de B").striped(true).show(ui, |ui| {
-                for h in ["Pista", "Idioma", "Nombre", "Predeterminada"] {
-                    ui.small(h);
-                }
-                ui.end_row();
-                for (i, r) in c.rows.iter_mut().enumerate() {
-                    let fits = sync.ratio.is_none() || r.entry.kind == Kind::Subtitle;
-                    r.on &= fits;
-                    ui.add_enabled_ui(fits, |ui| {
-                        let text = r.title();
-                        ui.checkbox(&mut r.on, text);
-                    });
-                    ui.add_enabled_ui(r.on, |ui| {
-                        ComboBox::from_id_salt(("idioma", i))
-                            .width(165.)
-                            .selected_text(language(&r.language))
-                            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                            .show_ui(ui, |ui| {
-                                for (code, _, text) in LANGUAGES {
-                                    if ui
-                                        .selectable_label(r.language == code, text)
-                                        .clicked()
-                                    {
-                                        r.language = code.into();
-                                        ui.close();
-                                    }
-                                }
-                                ui.horizontal(|ui| {
-                                    ui.label("Otro código");
-                                    ui.add(TextEdit::singleline(&mut r.language).desired_width(60.));
-                                });
-                            });
-                    });
-                    ui.add_enabled(
-                        r.on,
-                        TextEdit::singleline(&mut r.name)
-                            .min_size(vec2(200., 0.))
-                            .desired_width(200.)
-                            .hint_text("Sin nombre"),
-                    );
-                    if ui
-                        .add_enabled(r.on, Checkbox::without_text(&mut r.default))
-                        .on_hover_text("El reproductor la elige sola. Se quita esa marca a la pista de A del mismo tipo.")
-                        .changed()
-                        && r.default
-                    {
-                        chosen = Some((i, r.entry.kind));
+        header(ui);
+        for (i, r) in c.rows.iter_mut().enumerate() {
+            let fits = sync.ratio.is_none() || r.entry.kind == Kind::Subtitle;
+            r.on &= fits;
+            cells(ui, i % 2 == 0, |ui, column| {
+                match column {
+                    0 => {
+                        ui.add_enabled_ui(fits, |ui| r.check(ui));
                     }
-                    ui.end_row();
+                    1 => {
+                        let text = language(&r.language);
+                        let shown = ui.add_enabled_ui(r.on, |ui| {
+                            ComboBox::from_id_salt(("idioma", i))
+                                .width(COLUMNS[0])
+                                .truncate()
+                                .selected_text(&text)
+                                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                                .show_ui(ui, |ui| {
+                                    for (code, _, text) in LANGUAGES {
+                                        if ui.selectable_label(r.language == code, text).clicked() {
+                                            r.language = code.into();
+                                            ui.close();
+                                        }
+                                    }
+                                    ui.horizontal(|ui| {
+                                        ui.label("Otro código");
+                                        let edit = TextEdit::singleline(&mut r.language);
+                                        ui.add(edit.desired_width(60.));
+                                    });
+                                })
+                                .response
+                        });
+                        // Sin los márgenes ni la flecha.
+                        whole(ui, shown.inner, &text, COLUMNS[0] - 30.);
+                    }
+                    2 => {
+                        let edit = TextEdit::singleline(&mut r.name)
+                            .min_size(vec2(COLUMNS[1], 0.))
+                            .desired_width(COLUMNS[1])
+                            .hint_text("Sin nombre");
+                        let shown = ui.add_enabled(r.on, edit);
+                        whole(ui, shown, &r.name, COLUMNS[1] - 8.);
+                    }
+                    _ => {
+                        if ui
+                            .add_enabled(r.on, Checkbox::without_text(&mut r.default))
+                            .on_hover_text(DEFAULT_HELP)
+                            .changed()
+                            && r.default
+                        {
+                            chosen = Some((i, r.entry.kind));
+                        }
+                    }
                 }
             });
-        });
+        }
         if let Some((i, kind)) = chosen {
             for (j, r) in c.rows.iter_mut().enumerate() {
                 r.default &= j == i || r.entry.kind != kind;
@@ -622,6 +709,12 @@ impl App {
                 }
             ));
         }
+        let mut audios = (c.kept.iter().chain(&c.rows))
+            .filter(|r| r.entry.kind == Kind::Audio)
+            .peekable();
+        if audios.peek().is_some() && !audios.any(|r| r.on) {
+            doubts.push("El archivo nuevo quedará sin audio.".into());
+        }
         if let Some(note) = verdict.note {
             ui.add_space(6.);
             ui.label(note);
@@ -666,6 +759,9 @@ impl App {
                 b: b.clone(),
                 sync,
                 tracks: tracks.clone(),
+                without: (c.kept.iter().filter(|r| !r.on))
+                    .map(|r| r.entry.id)
+                    .collect(),
                 output: c.output.clone(),
             };
             let tool = c.tool.clone().flatten().unwrap_or_default();
@@ -763,7 +859,7 @@ mod tests {
     fn bloquea_y_avisa() {
         let mut app = app();
         app.offset = 2000.;
-        assert!(text(&mut app).contains("las pistas que elijas de B"));
+        assert!(text(&mut app).contains("las pistas que elijas de A y de B"));
         app.points = vec![(20., 2000., Some(0.9)), (280., 5000., Some(0.9))];
         assert!(text(&mut app).contains("puede haber un corte"));
         app.points.clear();
@@ -783,7 +879,10 @@ mod tests {
         let on = |app: &App| app.creator.rows.iter().map(|r| r.on).collect::<Vec<_>>();
         assert_eq!(on(&app), [true, false]);
         let shown = text(&mut app);
-        assert!(shown.contains("1 audio, 1 subtítulo, 12 capítulos, 2 adjuntos"));
+        assert!(shown.contains("Siempre se copia: 12 capítulos, 2 adjuntos"));
+        assert!(shown.contains("De A se copia lo marcado"));
+        assert!(app.creator.kept.iter().all(|r| r.on));
+        assert!(!shown.contains("sin audio"));
         // Sin medir pide confirmarlo.
         assert!(shown.contains("ninguna medición") && shown.contains("Lo sé"));
         // La confianza sigue valiendo al mover la vista, no al mover B.
@@ -805,31 +904,156 @@ mod tests {
         assert!(shown.contains("B va a otra velocidad"));
         app.creator.rows[1].on = true;
         assert!(text(&mut app).contains("copian 2 fuentes"));
+        // Sin audio de B, quitar el de A deja el archivo sin ninguno y hay que aceptarlo.
+        app.creator.kept[0].on = false;
+        assert!(text(&mut app).contains("quedará sin audio."));
+        app.creator.kept[0].on = true;
+        assert!(!text(&mut app).contains("quedará sin audio."));
+    }
+    #[test]
+    fn lo_elegido_en_a_se_conserva() {
+        let mut app = app();
+        load(&mut app);
+        let ctx = Context::default();
+        let titles = |app: &mut App| {
+            let all = frame(app, &ctx, vec![]).into_iter();
+            all.filter(|t| t.text.starts_with("Audio 1 "))
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..3 {
+            titles(&mut app);
+        }
+        let found = titles(&mut app);
+        assert_eq!(found.len(), 2);
+        click(&mut app, &ctx, found[0].rect.center());
+        let on = |app: &App| app.creator.kept.iter().map(|r| r.on).collect::<Vec<_>>();
+        assert_eq!(on(&app), [false, true]);
+        assert!(app.creator.rows[0].on);
+        // Se mide otra pista de B: cambia lo marcado en B, no en A.
+        app.slots[1].sub = Some(0);
+        frame(&mut app, &ctx, vec![]);
+        assert!(!app.creator.rows[0].on && app.creator.rows[1].on);
+        assert_eq!(on(&app), [false, true]);
+        // Tras un fallo se vuelve al formulario con lo mismo.
+        let [a, b] = app.creator.sources.clone().unwrap();
+        let plan = Plan {
+            a,
+            b,
+            sync: remux::Sync { ms: 0, ratio: None },
+            tracks: vec![Added {
+                id: 7,
+                language: "es".into(),
+                name: String::new(),
+                default: false,
+            }],
+            without: vec![4],
+            output: std::env::temp_dir().join(format!("fallo-{}.mkv", std::process::id())),
+        };
+        let job = remux::start(Path::new("no-existe.exe"), plan).unwrap();
+        while job.busy() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(job.state(), State::Failed(_)));
+        app.creator.job = Some(job);
+        frame(&mut app, &ctx, vec![]);
+        let all = frame(&mut app, &ctx, vec![]);
+        let back = all.iter().find(|t| t.text == "Volver").unwrap();
+        click(&mut app, &ctx, back.rect.center());
+        assert!(app.creator.job.is_none());
+        assert_eq!(on(&app), [false, true]);
+        // «Crear otro…» y abrir de nuevo empiezan de cero.
+        app.creator.files = Files::default();
+        app.prepare();
+        assert!(app.creator.kept.is_empty() && app.creator.rows.is_empty());
+        load(&mut app);
+        assert_eq!(on(&app), [true, true]);
+    }
+    #[test]
+    fn la_predeterminada_de_b_quita_la_de_a() {
+        let mut app = app();
+        load(&mut app);
+        let ctx = Context::default();
+        let marks = |app: &mut App| {
+            for _ in 0..3 {
+                frame(app, &ctx, vec![]);
+            }
+            let all = frame(app, &ctx, vec![]).into_iter().map(|t| t.text);
+            all.filter(|t| t == "Sí" || t == "No").collect::<Vec<_>>()
+        };
+        assert_eq!(marks(&mut app), ["Sí", "Sí"]);
+        app.creator.rows[0].default = true;
+        assert_eq!(marks(&mut app), ["No", "Sí"]);
+        // Una pista de B sin marcar no se agrega: no cuenta.
+        app.creator.rows[0].on = false;
+        assert_eq!(marks(&mut app), ["Sí", "Sí"]);
+    }
+    #[test]
+    fn columnas_alineadas() {
+        let mut app = app();
+        load(&mut app);
+        let ctx = Context::default();
+        let columns = |app: &mut App| {
+            for _ in 0..3 {
+                frame(app, &ctx, vec![]);
+            }
+            let all = frame(app, &ctx, vec![]);
+            ["Pista", "Idioma", "Nombre", "Predeterminada", "Audio 1 "].map(|name| {
+                let found = all.iter().filter(|t| t.text.starts_with(name));
+                let found: Vec<_> = found.map(|t| (t.rect.min.x, t.cut)).collect();
+                assert_eq!(found.len(), 2, "{name}");
+                assert_eq!(found[0].0, found[1].0, "{name}");
+                (found[0].0, found.iter().any(|t| t.1))
+            })
+        };
+        let first = columns(&mut app);
+        assert!(first.iter().all(|c| !c.1), "{first:?}");
+        // Textos que no caben: se recortan y nada se corre.
+        let c = &mut app.creator;
+        for r in c.kept.iter_mut().chain(&mut c.rows) {
+            r.entry.codec = "Códec larguísimo ".repeat(9);
+            r.language = "x".repeat(90);
+            r.name = "Nombre larguísimo ".repeat(9);
+        }
+        // El nombre largo también empieza por «Nombre»: fuera, para contar solo encabezados.
+        c.kept.iter_mut().for_each(|r| r.name.insert(0, '·'));
+        c.rows.iter_mut().for_each(|r| r.name.insert(0, '·'));
+        let long = columns(&mut app);
+        assert!(long[4].1, "no se recortó");
+        assert_eq!(first.map(|c| c.0), long.map(|c| c.0));
+    }
+    // Un cuadro de la ventana, con lo que haga el puntero.
+    fn frame(
+        app: &mut App,
+        ctx: &Context,
+        events: Vec<eframe::egui::Event>,
+    ) -> Vec<crate::ui::tests::Text> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500., 800.))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
+        out.textures_delta.clear();
+        crate::ui::tests::texts(&out)
+    }
+    fn click(app: &mut App, ctx: &Context, pos: Pos2) {
+        use eframe::egui::Event as Input;
+        for pressed in [None, Some(true), Some(false), None] {
+            let mut events = vec![Input::PointerMoved(pos)];
+            events.extend(pressed.map(|pressed| Input::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }));
+            frame(app, ctx, events);
+        }
     }
     #[test]
     fn el_boton_abre() {
-        use eframe::egui::Event as Input;
         let mut app = app();
-        let ctx = Context::default();
-        let click = |app: &mut App, pos: Pos2| {
-            for pressed in [None, Some(true), Some(false), None] {
-                let mut events = vec![Input::PointerMoved(pos)];
-                events.extend(pressed.map(|pressed| Input::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                }));
-                let input = RawInput {
-                    events,
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
-                out.textures_delta.clear();
-            }
-        };
         // Sin mkvmerge de verdad: solo importa que se abra y pida las pistas.
-        click(&mut app, pos2(40., 22.));
+        click(&mut app, &Context::default(), pos2(40., 22.));
         assert!(app.creator.open && app.creator.files[1] == Path::new("B.mkv"));
     }
     // Tamaño de la ventana y lugar del botón Crear, ya estable.
@@ -860,8 +1084,20 @@ mod tests {
             assert!(all.contains_rect(first.0), "{first:?}");
             assert!(first.0.contains_rect(first.1), "{first:?}");
             assert!(first.0.width() >= 680. && first.0.width() < 720.);
-            let changes: [fn(&mut App); 7] = [
+            let changes: [fn(&mut App); 9] = [
                 |app| app.creator.rows[1].on = true,
+                |app| {
+                    for i in 0..25 {
+                        app.creator.kept.push(Row {
+                            entry: entry(20 + i, Kind::Subtitle, i as usize + 1, "S_TEXT/UTF8"),
+                            on: true,
+                            language: "spa".into(),
+                            name: "Nombre ".repeat(i as usize),
+                            default: false,
+                        });
+                    }
+                },
+                |app| app.creator.kept.iter_mut().for_each(|r| r.on = false),
                 |app| app.creator.error = "No hay espacio ".repeat(30),
                 |app| app.creator.rows.iter_mut().for_each(|r| r.on = false),
                 |app| {

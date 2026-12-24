@@ -25,14 +25,60 @@ impl Drop for Dir {
     }
 }
 fn run(a: &Path, b: &Path, out: &Path) -> std::process::Output {
+    run_with(a, b, out, &[])
+}
+fn run_with(a: &Path, b: &Path, out: &Path, extra: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_mkv-offset"))
         .arg("remux")
         .arg(a)
         .arg(b)
         .args(["--offset", "-2500.5", "--tracks", "a:0", "-o"])
         .arg(out)
+        .args(extra)
         .output()
         .unwrap()
+}
+#[test]
+#[ignore = "Requiere mkvmerge y testdata"]
+fn remux_quita() {
+    let d = Dir::new();
+    let (a, b) = (
+        Path::new("testdata/A.mkv"),
+        Path::new("testdata/B1_plus2500.mkv"),
+    );
+    let out = d.0.join("salida.mkv");
+    for wrong in [
+        &["--drop"][..],
+        &["--drop", ""],
+        &["--drop", "a:9"],
+        &["--drop", "a:1,"],
+        &["--drop", "a1"],
+        &["--drop", "v:0"],
+        &["--drop", "a:1,a:1"],
+        &["--drop", "a:1", "--drop", "a:0"],
+        &["--dorp", "a:1"],
+    ] {
+        let r = run_with(a, b, &out, wrong);
+        assert!(!r.status.success(), "{wrong:?}");
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 0, "{wrong:?}");
+    }
+    let audios = |drop: &[&str], name: &str| {
+        let out = d.0.join(name);
+        let r = run_with(a, b, &out, drop);
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let r = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a"])
+            .args(["-show_entries", "stream=codec_name", "-of", "csv=p=0"])
+            .arg(out)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(r.stdout).unwrap();
+        text.split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(audios(&[], "todo.mkv"), ["ac3", "eac3", "flac"]);
+    assert_eq!(audios(&["--drop", "a:0"], "menos.mkv"), ["eac3", "flac"]);
 }
 #[test]
 #[ignore = "Requiere mkvmerge y testdata"]

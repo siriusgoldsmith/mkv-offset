@@ -1,4 +1,4 @@
-//! Crea un MKV nuevo con mkvmerge: todo lo de A más las pistas elegidas de B. No depende de la interfaz.
+//! Crea un MKV nuevo con mkvmerge: lo de A, salvo lo que se quite, más las pistas elegidas de B. No depende de la interfaz.
 //! Lo único que se borra es el temporal propio (`Temp`), y nada se renombra encima de otro archivo.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -247,7 +247,18 @@ pub struct Plan {
     pub b: Source,
     pub sync: Sync,
     pub tracks: Vec<Added>,
+    /// Audios y subtítulos de A que no se copian.
+    pub without: Vec<u64>,
     pub output: PathBuf,
+}
+impl Plan {
+    /// Pistas de A que quedan.
+    fn kept(&self) -> impl Iterator<Item = &Entry> + Clone {
+        self.a
+            .tracks
+            .iter()
+            .filter(|t| !self.without.contains(&t.id))
+    }
 }
 
 /// Subtítulos con estilos: necesitan las fuentes adjuntas.
@@ -258,9 +269,8 @@ fn arguments(plan: &Plan, temp: &Path) -> Vec<OsString> {
     let Plan {
         a, b, sync, tracks, ..
     } = plan;
-    let order = a
-        .tracks
-        .iter()
+    let order = plan
+        .kept()
         .map(|t| format!("0:{}", t.id))
         .chain(tracks.iter().map(|t| format!("1:{}", t.id)))
         .collect::<Vec<_>>()
@@ -278,22 +288,32 @@ fn arguments(plan: &Plan, temp: &Path) -> Vec<OsString> {
         args.extend(["--title".into(), "".into()])
     }
     let kind = |t: &Added| b.entry(t.id).unwrap().kind;
-    for t in &a.tracks {
+    for t in plan.kept() {
         if t.default && tracks.iter().any(|x| x.default && kind(x) == t.kind) {
             args.extend(["--default-track-flag".into(), format!("{}:0", t.id).into()]);
         }
     }
-    args.push(a.path.clone().into());
-    args.extend(["--no-chapters", "--no-global-tags", "-D", "-B"].map(OsString::from));
-    let mut select = |yes: &str, no: &str, ids: Vec<String>| {
+    let select = |args: &mut Vec<OsString>, yes: &str, no: &str, ids: Vec<String>| {
         if ids.is_empty() {
             args.push(no.into())
         } else {
             args.extend([yes.into(), ids.join(",").into()])
         }
     };
-    for (k, yes, no) in [(Audio, "-a", "-A"), (Subtitle, "-s", "-S")] {
+    const KINDS: [(Kind, &str, &str); 2] = [(Audio, "-a", "-A"), (Subtitle, "-s", "-S")];
+    for (k, yes, no) in KINDS {
+        let of_kind = |t: &&Entry| t.kind == k;
+        let left: Vec<_> = plan.kept().filter(of_kind).collect();
+        if left.len() < a.tracks.iter().filter(of_kind).count() {
+            let ids = left.iter().map(|t| t.id.to_string()).collect();
+            select(&mut args, yes, no, ids);
+        }
+    }
+    args.push(a.path.clone().into());
+    args.extend(["--no-chapters", "--no-global-tags", "-D", "-B"].map(OsString::from));
+    for (k, yes, no) in KINDS {
         select(
+            &mut args,
             yes,
             no,
             tracks
@@ -307,6 +327,7 @@ fn arguments(plan: &Plan, temp: &Path) -> Vec<OsString> {
         .iter()
         .any(|t| kind(t) == Subtitle && styled(&b.entry(t.id).unwrap().codec_id));
     select(
+        &mut args,
         "-m",
         "-M",
         b.fonts.iter().filter(|_| ass).map(u64::to_string).collect(),
@@ -333,7 +354,11 @@ fn arguments(plan: &Plan, temp: &Path) -> Vec<OsString> {
 const MB: u64 = 1_000_000;
 pub fn needed(plan: &Plan) -> u64 {
     let b = &plan.b;
-    let mut size = plan.a.size;
+    let removed = plan
+        .without
+        .iter()
+        .filter_map(|id| plan.a.entry(*id)?.bytes);
+    let mut size = removed.fold(plan.a.size, u64::saturating_sub);
     for t in plan.tracks.iter().filter_map(|x| b.entry(x.id)) {
         let estimate = if t.kind == Audio {
             b.duration.map_or(b.size, |d| (d * MB as f64).ceil() as u64)
@@ -785,6 +810,14 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
             defaults.push(kind)
         }
     }
+    for (i, id) in plan.without.iter().enumerate() {
+        let t = plan.a.entry(*id).context("Pista inexistente en A")?;
+        ensure!(
+            matches!(t.kind, Audio | Subtitle),
+            "De A solo se quitan audios o subtítulos"
+        );
+        ensure!(!plan.without[..i].contains(id), "Pista de A repetida");
+    }
     ensure!(
         plan.sync.ratio.is_none_or(|(n, d)| n > 0 && d > 0),
         "Razón inválida"
@@ -890,11 +923,10 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     c.set(State::Checking);
     ensure!(fs::metadata(&temp.path)?.len() > 0, "MKV vacío");
     let result = inspect(tool, &temp.path, c)?;
-    let expected =
-        p.a.tracks
-            .iter()
-            .map(|t| t.kind)
-            .chain(p.tracks.iter().map(|t| p.b.entry(t.id).unwrap().kind));
+    let expected = p
+        .kept()
+        .map(|t| t.kind)
+        .chain(p.tracks.iter().map(|t| p.b.entry(t.id).unwrap().kind));
     ensure!(
         result.tracks.iter().map(|t| t.kind).eq(expected)
             && result.attachments >= p.a.attachments
@@ -905,7 +937,12 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
         && b < a - 1.
     {
         warnings.push(format!(
-            "El archivo nuevo dura {b:.0} s y A declara {a:.0} s: comprueba que A esté completo"
+            "El archivo nuevo dura {b:.0} s y A declara {a:.0} s: {}",
+            if p.without.is_empty() {
+                "comprueba que A esté completo"
+            } else {
+                "si no es por las pistas quitadas, comprueba que A esté completo"
+            }
         ))
     }
     let path = temp.publish(out, c)?;
@@ -917,14 +954,32 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     }
     Ok(State::Done { path, warnings })
 }
-const USAGE: &str = "Uso: mkv-offset remux A.mkv B.mkv --offset 2500 [--ratio 25025/24000] --tracks a:0,s:1 -o salida.mkv";
+const USAGE: &str = "Uso: mkv-offset remux A.mkv B.mkv --offset 2500 [--ratio 25025/24000] --tracks a:0,s:1 [--drop a:1,s:0] -o salida.mkv";
+/// Pistas escritas como a:0,s:1.
+fn pick<'a>(source: &'a Source, names: &str) -> Result<Vec<&'a Entry>> {
+    let one = |name: &str| {
+        let (k, n) = name.split_once(':').context(USAGE)?;
+        let kind = match k {
+            "a" => Audio,
+            "s" => Subtitle,
+            _ => bail!("{USAGE}"),
+        };
+        let n = n.parse::<usize>().context(USAGE)?;
+        source
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind && t.ordinal == n)
+            .with_context(|| format!("Pista inexistente: {name} en {}", source.path.display()))
+    };
+    names.split(',').map(one).collect()
+}
 pub fn cli(args: &[String]) -> Result<()> {
-    ensure!(matches!(args.len(), 9 | 11), "{USAGE}");
+    ensure!(matches!(args.len(), 9 | 11 | 13), "{USAGE}");
     let mut opts = std::collections::HashMap::new();
     for pair in args[3..].as_chunks::<2>().0 {
         let k = pair[0].as_str();
         ensure!(
-            matches!(k, "--offset" | "--ratio" | "--tracks" | "-o")
+            matches!(k, "--offset" | "--ratio" | "--tracks" | "--drop" | "-o")
                 && !pair[1].is_empty()
                 && opts.insert(k, pair[1].as_str()).is_none(),
             "{USAGE}"
@@ -954,27 +1009,19 @@ pub fn cli(args: &[String]) -> Result<()> {
     )?;
     let a = identify(&tool, Path::new(&args[1]))?;
     let b = identify(&tool, Path::new(&args[2]))?;
-    let mut tracks = vec![];
-    for name in names.split(',') {
-        let (k, n) = name.split_once(':').context(USAGE)?;
-        let kind = match k {
-            "a" => Audio,
-            "s" => Subtitle,
-            _ => bail!("{USAGE}"),
-        };
-        let n = n.parse::<usize>().context(USAGE)?;
-        let t = b
-            .tracks
-            .iter()
-            .find(|t| t.kind == kind && t.ordinal == n)
-            .context("Pista inexistente")?;
-        tracks.push(Added {
+    let tracks: Vec<_> = pick(&b, names)?
+        .into_iter()
+        .map(|t| Added {
             id: t.id,
             language: t.language.clone(),
             name: t.name.clone(),
             default: false,
-        });
-    }
+        })
+        .collect();
+    let without = match opts.get("--drop") {
+        Some(names) => pick(&a, names)?.iter().map(|t| t.id).collect(),
+        None => vec![],
+    };
     let ids: Vec<_> = tracks.iter().map(|t| t.id).collect();
     let job = start(
         &tool,
@@ -982,6 +1029,7 @@ pub fn cli(args: &[String]) -> Result<()> {
             a,
             b,
             tracks,
+            without,
             output,
             sync: Sync { ms, ratio },
         },
@@ -1042,6 +1090,7 @@ mod tests {
                 name: "@archivo".into(),
                 default: true,
             }],
+            without: vec![],
             sync: Sync {
                 ms: 2500,
                 ratio: None,
@@ -1064,6 +1113,42 @@ mod tests {
         p.tracks[0].id = 9;
         p.b.tracks[1].bytes = None;
         assert_eq!(needed(&p), 229_640_000);
+        // De A solo se descuenta lo que se sabe cuánto ocupa.
+        p = sample();
+        p.a.tracks[0].bytes = Some(10 * MB);
+        p.a.tracks[1].bytes = None;
+        let all = needed(&p);
+        p.without = vec![9];
+        assert_eq!(needed(&p), all);
+        p.without = vec![3, 9];
+        assert_eq!(needed(&p), all - 10_100_000);
+        // Las pistas de la línea de comandos.
+        let ids = |names: &str| {
+            let found = pick(&p.a, names).map_err(|e| e.to_string())?;
+            Ok::<Vec<u64>, String>(found.iter().map(|t| t.id).collect())
+        };
+        assert_eq!(ids("s:0,a:0").unwrap(), [9, 3]);
+        for wrong in ["", "a", "a:", "a:x", "v:0", "a:0,", "a:0;s:0", "a:0, s:0"] {
+            assert_eq!(ids(wrong).unwrap_err(), USAGE, "{wrong}");
+        }
+        assert!(ids("a:1").unwrap_err().contains("a:1 en"));
+        // Lo que no se puede quitar de A.
+        let refuse = |without: &[u64]| {
+            let mut p = p.clone();
+            p.a.tracks.push(Entry {
+                id: 0,
+                kind: Video,
+                ..p.a.tracks[0].clone()
+            });
+            p.without = without.to_vec();
+            start(Path::new("no-existe.exe"), p)
+                .err()
+                .unwrap()
+                .to_string()
+        };
+        assert!(refuse(&[5]).contains("inexistente en A"));
+        assert!(refuse(&[0]).contains("solo se quitan"));
+        assert!(refuse(&[3, 3]).contains("repetida"));
     }
     #[test]
     fn opciones() {
@@ -1101,6 +1186,41 @@ mod tests {
             ["-s", "9"],
         ] {
             assert!(v.windows(2).any(|x| x == pair))
+        }
+        // Quitar pistas de A: lo que va delante de su ruta.
+        p = sample();
+        let path = p.a.path.to_str().unwrap().to_owned();
+        let of_a = |p: &Plan| {
+            let v = args(p);
+            let end = v.iter().position(|x| *x == path).unwrap();
+            v[5..end].join(" ")
+        };
+        let full = "--track-order 0:3,0:9,1:3 --title  --default-track-flag 3:0";
+        assert_eq!(of_a(&p), full);
+        p.a.tracks.push(Entry {
+            id: 12,
+            ordinal: 1,
+            ..p.a.tracks[0].clone()
+        });
+        p.a.tracks.push(Entry {
+            id: 13,
+            kind: Other,
+            ..p.a.tracks[0].clone()
+        });
+        for (without, expected) in [
+            (
+                vec![3],
+                "--track-order 0:9,0:12,0:13,1:3 --title  --default-track-flag 12:0 -a 12",
+            ),
+            (vec![3, 12], "--track-order 0:9,0:13,1:3 --title  -A"),
+            (
+                vec![9],
+                "--track-order 0:3,0:12,0:13,1:3 --title  --default-track-flag 3:0 --default-track-flag 12:0 -S",
+            ),
+            (vec![9, 12, 3], "--track-order 0:13,1:3 --title  -A -S"),
+        ] {
+            p.without = without;
+            assert_eq!(of_a(&p), expected);
         }
     }
     #[test]
@@ -1229,6 +1349,89 @@ mod tests {
         };
         assert!(e.contains("antes de terminar"), "{e}");
         assert_eq!(fs::read_dir(&d.0)?.count(), 0);
+        Ok(())
+    }
+    #[test]
+    #[ignore = "Requiere mkvmerge y testdata"]
+    fn quitar() -> Result<()> {
+        let d = Dir::new();
+        let (tool, mut p) = real(&d)?;
+        // Ningún archivo de testdata trae varios audios y subtítulos: se unen dos.
+        let input = d.0.join("entrada.mkv");
+        let [chapters, tags, font] =
+            ["capitulos.txt", "etiquetas.xml", "letra.ttf"].map(|n| d.0.join(n));
+        fs::write(&chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Uno\n")?;
+        fs::write(
+            &tags,
+            "<Tags><Tag><Targets/><Simple><Name>PRUEBA</Name><String>sí</String></Simple></Tag></Tags>",
+        )?;
+        fs::write(&font, "fuente")?;
+        let made = Command::new(&tool)
+            .arg("-o")
+            .arg(&input)
+            .arg("--chapters")
+            .arg(&chapters)
+            .arg("--global-tags")
+            .arg(&tags)
+            .arg("--attach-file")
+            .arg(&font)
+            .args(["testdata/A.mkv", "-D", "testdata/S_A.mkv"])
+            .output()?;
+        ensure!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stdout)
+        );
+        p.a = identify(&tool, &input)?;
+        let ids = |s: &Source, k: Kind| -> Vec<u64> {
+            let tracks = s.tracks.iter().filter(|t| t.kind == k);
+            tracks.map(|t| t.id).collect()
+        };
+        let (audio, subs) = (ids(&p.a, Audio), ids(&p.a, Subtitle));
+        assert!(audio.len() >= 2 && subs.len() >= 2, "{:?}", p.a.tracks);
+        let global = |path: &Path| -> Result<Value> {
+            let out = Command::new(&tool).arg("-J").arg(path).output()?;
+            Ok(serde_json::from_slice::<Value>(&out.stdout)?["global_tags"].clone())
+        };
+        assert!(!list(&global(&input)?).is_empty());
+        let originals = [input.clone(), p.b.path.clone()];
+        let snapshot = || {
+            originals.each_ref().map(|f| {
+                (
+                    fs::metadata(f).unwrap().modified().unwrap(),
+                    fs::read(f).unwrap(),
+                )
+            })
+        };
+        let before = snapshot();
+        // Una de cada tipo y luego todas.
+        for (n, without) in [vec![audio[0], subs[1]], [audio, subs].concat()]
+            .into_iter()
+            .enumerate()
+        {
+            p.without = without;
+            p.output = d.0.join(format!("nuevo {n}.mkv"));
+            let job = start(&tool, p.clone())?;
+            while job.busy() {
+                thread::sleep(Duration::from_millis(5))
+            }
+            let State::Done { path, .. } = job.state() else {
+                bail!("{:?}", job.state())
+            };
+            let new = identify(&tool, &path)?;
+            let key = |t: &Entry| {
+                let text = [&t.codec_id, &t.language, &t.name].map(String::clone);
+                (t.kind, text, t.channels, t.bytes)
+            };
+            let (last, rest) = new.tracks.split_last().unwrap();
+            let left: Vec<_> = p.kept().map(key).collect();
+            assert_eq!(left.len(), p.a.tracks.len() - p.without.len());
+            assert_eq!(rest.iter().map(key).collect::<Vec<_>>(), left);
+            assert_eq!((last.kind, last.name.as_str()), (Audio, "@archivo"));
+            assert_eq!((new.chapters, new.attachments), (1, 1));
+            assert_eq!(global(&path)?, global(&input)?);
+        }
+        assert!(before == snapshot(), "Cambió un original");
         Ok(())
     }
     #[test]
