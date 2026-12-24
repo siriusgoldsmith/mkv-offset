@@ -2,7 +2,7 @@
 
 Herramienta de escritorio en Rust (Windows principalmente) para **medir el offset** entre las pistas de audio de dos MKV
 (A = referencia, normalmente el remux; B = el otro MKV del que se sacarán audios/subtítulos), cuadrándolos visualmente
-sobre espectrogramas. Solo mide: **no modifica ni remuxea los archivos de entrada**.
+sobre espectrogramas. **Nunca modifica los archivos de entrada**; con el offset medido puede crear un MKV nuevo (ver «Crear el MKV»).
 
 Interfaz en español.
 
@@ -168,9 +168,32 @@ Debe compartir exactamente el mismo código de `probe`/`decode`/`spectrogram`/`a
 - Mostrar hh:mm:ss.mmm del fotograma y número aproximado desde cero. Esperar 120 ms de estabilidad antes de extraer en segundo plano. Mantener una extracción por archivo, descartar respuestas obsoletas y conservar la imagen anterior con indicador. Caché LRU de 48 fotogramas por archivo y actualización de textura solo al recibir una imagen nueva.
 - `mkv-offset frame archivo t_segundos salida.ppm [--width 640]` comparte grab y entrega PPM P6 y JSON con t, pts, w, h, hdr y tonemapped. Verificar con pruebas ignoradas sobre V_timecode a 0, 10, 61.5 y 119 s y sobre V_hdr10 con conversión efectiva.
 
+## Crear el MKV
+
+`remux.rs` (lógica y CLI), `remux/judge.rs` (qué se permite según la medición) y `remux_view.rs` (vista). Usa `mkvmerge`, sin shell.
+
+- **Contenido:** todo lo de A con sus marcas, más las pistas elegidas de B con `--sync TID:d` (o `TID:d,o/p` en subtítulos con otra velocidad). El TID sale de `mkvmerge -J`.
+- **Escritura:** nunca sobre A, B ni un archivo existente, comparando identidades reales. Se comprueba el espacio, se escribe en un `.tmp` propio en la carpeta de destino y se renombra sin reemplazar. Al cancelar, fallar o cerrar se borra solo ese temporal.
+- **Resultado:** código 0 es correcto; 1 vale solo si mkvmerge llegó al 100 % y explicó la advertencia, que se muestra; el resto es error.
+- **Se bloquea** con cortes y mientras se buscan. Con otra velocidad se bloquea solo el audio.
+- **Se pide confirmar** sin medición, con poca confianza, con un offset a mano o distinto de los puntos.
+- **Proceso:** prioridad baja y dentro de un Job Object, para que mkvmerge no sobreviva al programa.
+
+Error medido entre el offset pedido y el del archivo creado (`tests/remux_sync.rs`, offsets de −1234 a +2500 ms):
+
+| Pista de B | Error máximo |
+|---|---|
+| AC-3 | 0,02 ms |
+| E-AC-3 | 0,10 ms |
+| DTS | 0,34 ms |
+| TrueHD | 0,33 ms |
+| FLAC | 0,43 ms |
+| AAC | 0,67 ms |
+| Subtítulos | 0,01 ms |
+
 ## No incluido en v1
 
-Escritura/remux de archivos.
+Convertir audio al crear el MKV: con otra velocidad se muestra el comando de FFmpeg.
 
 ## testdata/ (ya generado; no modificar)
 

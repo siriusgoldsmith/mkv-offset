@@ -1,6 +1,6 @@
 # mkv-offset
 
-Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video. No modifica archivos ni ejecuta los comandos sugeridos.
+Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video. Con MKVToolNix instalado también crea el MKV final. Nunca modifica los archivos que abres.
 
 ```powershell
 cargo build --release
@@ -25,6 +25,26 @@ En **Suena**, elige **A** o **B** para escuchar una pista en estéreo, **A izq. 
 Durante la reproducción, el video sigue al cabezal: si el decodificador se atrasa, descarta cuadros vencidos y muestra el más reciente, sin reiniciar ffmpeg. Solo vuelve a buscar si el atraso supera 1,5 s durante 3 s. **Mostrar también B** añade el video de B con el offset actual. Al pausar queda el último cuadro mostrado y el decodificador queda listo en esa posición, así que Reproducir continúa al instante. Si mueves la posición en pausa, se reabre allí y su primer cuadro es la vista previa exacta. El hover sobre los carriles sigue usando la captura precisa descrita abajo.
 
 **Deshacer** (Ctrl+Z) y **Rehacer** (Ctrl+Y o Ctrl+Mayús+Z) recorren el historial del offset de B. Cada arrastre, ráfaga de clics o de flechas, auto-alinear o "Ir a" cuenta como un paso. Los atajos funcionan cuando ningún campo tiene el foco; dentro del campo de offset, Ctrl+Z deshace el texto.
+
+### Crear el MKV
+
+Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con todo lo de A (video, audios, subtítulos, capítulos y adjuntos) más las pistas de B que elijas, ya sincronizadas. Viene marcada la pista que estás midiendo. Para cada una puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
+
+Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y en `Archivos de programa\MKVToolNix`. Si no está, el resto del programa funciona igual.
+
+- **A y B no se tocan, y nunca se reemplaza un archivo.** Si el nombre ya existe, hay que elegir otro. Se escribe en un temporal `mkv-offset-….tmp` en la carpeta de destino, que recibe su nombre definitivo solo si todo salió bien. Al cancelar, fallar o cerrar la ventana se borra. Un corte de luz, apagar Windows a mitad de la copia o terminar el programa desde el Administrador de tareas puede dejarlo: bórralo a mano.
+- **Si hay cortes no se puede crear**, porque un solo offset no sirve para toda la película.
+- **Si B va a otra velocidad** solo se agregan subtítulos, con los tiempos corregidos. El audio hay que convertirlo antes con el comando de FFmpeg que muestra el panel.
+- **Si la medición no es fiable** (sin medir, con poca confianza, ajustada a mano o distinta de los puntos fijados), lo avisa y pide confirmarlo.
+
+```powershell
+mkv-offset remux A.mkv B.mkv --offset 2500 --tracks a:0,s:1 -o salida.mkv
+mkv-offset remux A.mkv B.srt --offset -7300 --ratio 25025/24000 --tracks s:0 -o salida.mkv
+```
+
+`a:N` y `s:N` cuentan desde 0 los audios y los subtítulos de B. Las protecciones son las mismas. La CLI no revisa si hay cortes ni cuánta confianza tiene la medición.
+
+En las pruebas, el audio agregado quedó a menos de 0,7 ms del offset pedido, y los subtítulos a menos de 0,1 ms. mkvmerge trabaja en milisegundos enteros, así que un offset con decimales se redondea y puede sumar hasta 0,5 ms.
 
 ### Mediciones recordadas
 
