@@ -5,6 +5,7 @@ use anyhow::Result;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     thread,
     time::Duration,
 };
@@ -25,8 +26,15 @@ pub fn prepare() -> Result<PathBuf, Say> {
         .chain([std::env::temp_dir()])
         .map(|b| b.join("mkv-offset"))
         .collect();
-    PACK.unpack_first(&bases, std::process::id())
+    let dir = PACK.unpack_first(&bases, std::process::id())?;
+    // Con un archivo abierto, Windows no deja renombrar la carpeta: así otra versión no la borra
+    // mientras este programa siga abierto.
+    if let Ok(file) = fs::File::open(dir.join(PACK.files[0].0)) {
+        let _ = IN_USE.set(file);
+    }
+    Ok(dir)
 }
+static IN_USE: OnceLock<fs::File> = OnceLock::new();
 
 /// Se borra sola: si todo salió bien, ya tiene otro nombre.
 struct Temp(PathBuf);
@@ -133,7 +141,8 @@ impl Pack<'_> {
                 continue;
             }
             let path = entry.path();
-            if rest.ends_with("tmp") {
+            let temp = rest.strip_suffix(".tmp");
+            if temp.is_some_and(|t| t == "old" || t.parse::<u32>().is_ok()) {
                 let age = meta.modified().ok().and_then(|t| t.elapsed().ok());
                 if age.is_some_and(|a| a > Duration::from_secs(3600)) {
                     let _ = fs::remove_dir_all(path);
@@ -255,23 +264,31 @@ mod tests {
         };
         let recent = format!("{old}.7.tmp");
         let dead = format!("{old}.8.tmp");
-        for name in [old, &recent, &dead, "ffmpeg-mio", "otra"] {
+        let copy = format!("{old}.copia.tmp");
+        let used = "ffmpeg-00000000000000cc";
+        for name in [old, &recent, &dead, &copy, used, "ffmpeg-mio", "otra"] {
             make(name);
         }
+        // Otra versión abierta.
+        let in_use = fs::File::open(base.join(used).join("algo")).unwrap();
         fs::write(base.join("ajustes.json"), "{}").unwrap();
         fs::write(base.join("ffmpeg-00000000000000bb"), "archivo").unwrap();
         // Una carpeta no se abre para cambiarle la fecha sin este permiso.
         use std::os::windows::fs::OpenOptionsExt;
-        fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(0x02000000) // FILE_FLAG_BACKUP_SEMANTICS
-            .open(base.join(&dead))
-            .unwrap()
-            .set_modified(SystemTime::now() - Duration::from_secs(2 * 3600))
-            .unwrap();
+        for name in [&dead, &copy] {
+            fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(0x02000000) // FILE_FLAG_BACKUP_SEMANTICS
+                .open(base.join(name))
+                .unwrap()
+                .set_modified(SystemTime::now() - Duration::from_secs(2 * 3600))
+                .unwrap();
+        }
         small(&data()).unpack(base, 1).unwrap();
         let mut left = [
             recent.as_str(),
+            &copy,
+            used,
             "ffmpeg-00000000000000bb",
             "ffmpeg-0123456789abcdef",
             "ffmpeg-mio",
@@ -280,6 +297,11 @@ mod tests {
         ];
         left.sort();
         assert_eq!(names(base), left);
+        assert!(base.join(used).join("algo").exists());
+        // Al cerrarse, la siguiente vez se borra.
+        drop(in_use);
+        small(b"").unpack(base, 1).unwrap();
+        assert!(!base.join(used).exists());
     }
     #[test]
     fn si_no_se_puede_se_usa_la_otra_carpeta() {

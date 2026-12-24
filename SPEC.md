@@ -21,7 +21,7 @@ Los tiempos son de **la línea de tiempo del contenedor** (lo que usa mkvmerge),
 ## Dependencias externas
 
 - `ffprobe` y `ffmpeg` (en esta máquina: 9.1 full build). `tools.rs` los busca junto al ejecutable, luego los incluidos y por último en el PATH. Si faltan, mostrar un error claro en la UI.
-- Feature `portable` (`cargo build --release --features portable`): `build.rs` comprime los tres archivos de `dist/ffmpeg/` en un flujo zstd dentro del ejecutable. `tools/included.rs` los saca una vez a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` o, si no se puede, a `mkv-offset\ffmpeg-<id>\` en la carpeta temporal. Escribe en `ffmpeg-<id>.<pid>.tmp` y renombra. Se reutiliza si los tamaños coinciden; si no, se rehace. Después borra las carpetas de otros id y los `.tmp` de más de una hora.
+- Feature `portable` (`cargo build --release --features portable`): `build.rs` comprime los tres archivos de `dist/ffmpeg/` en un flujo zstd dentro del ejecutable. `tools/included.rs` los saca una vez a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` o, si no se puede, a `mkv-offset\ffmpeg-<id>\` en la carpeta temporal. Escribe en `ffmpeg-<id>.<pid>.tmp` y renombra. Se reutiliza si los tamaños coinciden; si no, se rehace. Después borra las carpetas de otros id que ningún programa abierto esté usando y los `.tmp` propios de más de una hora.
 - La ventana los prepara en un hilo al abrir. `probe` deja listos los dos, así la reproducción, que inicia ffmpeg desde el hilo de la ventana, nunca espera.
 - No usar librerías de decodificación en Rust puro (symphonia, etc.): los remux traen TrueHD, DTS-HD, E-AC3, que no soportan.
 
