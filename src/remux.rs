@@ -857,6 +857,13 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
 fn work(tool: &Path, p: &Plan, c: &Control, space: fn(&Path) -> Option<u64>) -> Result<State> {
     c.check()?;
     let out = check_output(&p.output, &p.a.path, &p.b.path)?;
+    // Otro archivo con el mismo nombre tendría otras pistas en esos IDs.
+    for (letter, s) in [("A", &p.a), ("B", &p.b)] {
+        ensure!(
+            fs::metadata(&s.path)?.len() == s.size,
+            "{letter} cambió después de leer sus pistas. Cierra esta ventana y pulsa «Crear MKV…» de nuevo"
+        )
+    }
     let mut temp = Temp::new(out.parent().unwrap())?;
     if let Some(bytes) = space(temp.path.parent().unwrap())
         && bytes < needed(p)
@@ -1450,6 +1457,10 @@ mod tests {
                 .to_string()
                 .contains("GB")
         );
+        let size = std::mem::replace(&mut p.a.size, 1);
+        let e = work(&tool, &p, &Control::new(), free).unwrap_err();
+        assert!(e.to_string().contains("A cambió"), "{e:#}");
+        p.a.size = size;
         p.tracks[0].language = "zz-!!".into();
         let e = work(&tool, &p, &Control::new(), free).unwrap_err();
         assert!(e.to_string().contains("zz-!!"), "{e:#}");

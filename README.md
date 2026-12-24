@@ -34,7 +34,7 @@ Durante la reproducción, el video sigue al cabezal: si el decodificador se atra
 
 ### Crear el MKV
 
-Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya sincronizadas. De A vienen marcados todos los audios y subtítulos: desmarca los que no quieras. El video, los capítulos y los adjuntos de A se copian siempre. Si no queda ningún audio, lo avisa y pide confirmarlo. De B viene marcada la pista que estás midiendo. Para cada una de B puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
+Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya sincronizadas. De A vienen marcados todos los audios y subtítulos: desmarca los que no quieras. El video, los capítulos y los adjuntos de A se copian siempre. Si con lo elegido no queda ningún audio, lo avisa y pide confirmarlo. De B viene marcada la pista que estás midiendo. Para cada una de B puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
 
 Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y en `Archivos de programa\MKVToolNix`. Si no está, el resto del programa funciona igual.
 
