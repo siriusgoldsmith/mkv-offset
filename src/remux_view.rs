@@ -1,39 +1,44 @@
 // «Crear MKV…»: botón del panel de resultados y su ventana.
 use super::*;
-use crate::remux::{
-    self, Added, Entry, Job, Kind, Plan, Source, State,
-    judge::{Measured, Verdict, judge, low},
+use crate::{
+    lang::{self, Say, say, t, tf},
+    remux::{
+        self, Added, Entry, Job, Kind, Plan, Source, State,
+        judge::{Measured, Verdict, judge, low},
+    },
 };
 use std::path::Path;
 
-const LANGUAGES: [(&str, &str, &str); 13] = [
-    ("es-419", "", "Español latino"),
-    ("es-ES", "", "Español de España"),
-    ("es", "spa", "Español"),
-    ("en", "eng", "Inglés"),
-    ("ja", "jpn", "Japonés"),
-    ("pt-BR", "", "Portugués de Brasil"),
-    ("pt", "por", "Portugués"),
-    ("fr", "fre", "Francés"),
-    ("de", "ger", "Alemán"),
-    ("it", "ita", "Italiano"),
-    ("zh", "chi", "Chino"),
-    ("ko", "kor", "Coreano"),
-    ("und", "", "Sin definir"),
+// Los dos códigos y el nombre en cada idioma de la ventana.
+const LANGUAGES: [(&str, &str, [&str; 2]); 13] = [
+    ("es-419", "", ["Español latino", "Spanish (Latin America)"]),
+    ("es-ES", "", ["Español de España", "Spanish (Spain)"]),
+    ("es", "spa", ["Español", "Spanish"]),
+    ("en", "eng", ["Inglés", "English"]),
+    ("ja", "jpn", ["Japonés", "Japanese"]),
+    ("pt-BR", "", ["Portugués de Brasil", "Portuguese (Brazil)"]),
+    ("pt", "por", ["Portugués", "Portuguese"]),
+    ("fr", "fre", ["Francés", "French"]),
+    ("de", "ger", ["Alemán", "German"]),
+    ("it", "ita", ["Italiano", "Italian"]),
+    ("zh", "chi", ["Chino", "Chinese"]),
+    ("ko", "kor", ["Coreano", "Korean"]),
+    ("und", "", ["Sin definir", "Undefined"]),
 ];
 fn language(code: &str) -> String {
     LANGUAGES
         .iter()
         .find(|l| code.eq_ignore_ascii_case(l.0) || code.eq_ignore_ascii_case(l.1))
-        .map_or_else(|| code.to_owned(), |l| format!("{} ({code})", l.2))
+        .map_or_else(
+            || code.to_owned(),
+            |l| format!("{} ({code})", l.2[lang::current() as usize]),
+        )
 }
 fn valid(code: &str) -> bool {
     !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 // Idioma, Nombre y Predeterminada. La primera columna, Pista, toma el resto.
 const COLUMNS: [f32; 3] = [165., 180., 90.];
-const DEFAULT_HELP: &str =
-    "El reproductor la elige sola. Se quita esa marca a la pista de A del mismo tipo.";
 /// Fila de las tablas de A y de B: las mismas columnas en las dos, digan lo que digan.
 fn cells(ui: &mut Ui, striped: bool, mut add: impl FnMut(&mut Ui, usize)) {
     if striped {
@@ -52,7 +57,12 @@ fn cells(ui: &mut Ui, striped: bool, mut add: impl FnMut(&mut Ui, usize)) {
 }
 fn header(ui: &mut Ui) {
     cells(ui, false, |ui, i| {
-        let text = ["Pista", "Idioma", "Nombre", "Predeterminada"][i];
+        let text = [
+            t!("Pista", "Track"),
+            t!("Idioma", "Language"),
+            t!("Nombre", "Name"),
+            t!("Predeterminada", "Default"),
+        ][i];
         brief(ui, RichText::new(text).small());
     });
 }
@@ -99,17 +109,17 @@ impl Row {
         let kind = if e.kind == Kind::Audio {
             "Audio"
         } else {
-            "Subtítulo"
+            t!("Subtítulo", "Subtitle")
         };
         let mut text = format!("{kind} {} · {}", e.ordinal + 1, e.codec);
         match e.channels {
             Some(1) => text.push_str(" · mono"),
-            Some(2) => text.push_str(" · estéreo"),
-            Some(n) => text.push_str(&format!(" · {n} canales")),
+            Some(2) => text.push_str(t!(" · estéreo", " · stereo")),
+            Some(n) => text.push_str(&tf!(" · {n} canales", " · {n} channels")),
             None => {}
         }
         if e.forced {
-            text.push_str(" · forzado");
+            text.push_str(t!(" · forzado", " · forced"));
         }
         text
     }
@@ -142,8 +152,8 @@ pub(super) struct Creator {
     missing: usize,
     output: PathBuf,
     // Avisos ya aceptados: si cambian, hay que volver a confirmarlos.
-    agreed: Vec<String>,
-    error: String,
+    agreed: Vec<Say>,
+    error: Say,
     job: Option<Job>,
     // Mover la vista borra la confianza en pantalla; aquí se conserva la del offset actual.
     heard: Option<Heard>,
@@ -201,8 +211,16 @@ fn contents(s: &Source) -> String {
     let videos = s.tracks.iter().filter(|t| t.kind == Kind::Video).count();
     let parts: Vec<_> = [
         plural(videos, "video", "videos"),
-        plural(s.chapters, "capítulo", "capítulos"),
-        plural(s.attachments, "adjunto", "adjuntos"),
+        plural(
+            s.chapters,
+            t!("capítulo", "chapter"),
+            t!("capítulos", "chapters"),
+        ),
+        plural(
+            s.attachments,
+            t!("adjunto", "attachment"),
+            t!("adjuntos", "attachments"),
+        ),
     ]
     .into_iter()
     .flatten()
@@ -234,9 +252,11 @@ fn page<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     rule(ui);
     r
 }
-fn main_button<'a>(ui: &Ui, text: &'a str) -> Button<'a> {
+fn main_button(ui: &Ui, text: Say) -> Button<'static> {
     let c = palette(ui);
-    Button::new(RichText::new(text).color(c.on_main)).fill(c.a)
+    Button::new(RichText::new(&*text).color(c.on_main))
+        .min_size(room(ui, &text))
+        .fill(c.a)
 }
 impl App {
     pub(super) fn verdict(&self) -> Verdict {
@@ -301,10 +321,14 @@ impl App {
         if !loaded && state.is_none() {
             self.creator.open = false;
             line(ui, |ui| {
-                ui.add_enabled(false, main_button(ui, "Crear MKV…"));
+                ui.add_enabled(false, main_button(ui, say!("Crear MKV…", "Create MKV…")));
                 brief(
                     ui,
-                    RichText::new("Abre A y B para crear un archivo nuevo.").weak(),
+                    RichText::new(t!(
+                        "Abre A y B para crear un archivo nuevo.",
+                        "Open A and B to create a new file."
+                    ))
+                    .weak(),
                 );
             });
             return;
@@ -314,7 +338,7 @@ impl App {
             Some(state) => {
                 // «Ver» al final de la fila: el nombre del archivo no lo mueve.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !self.creator.open && ui.button("Ver").clicked() {
+                    if !self.creator.open && ui.button(t!("Ver", "Show")).clicked() {
                         self.creator.open = true;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -326,26 +350,32 @@ impl App {
                 let tool = self.creator.tool.get_or_insert_with(remux::find).is_some();
                 let ready = tool && verdict.block.is_none();
                 if ui
-                    .add_enabled(ready, main_button(ui, "Crear MKV…"))
+                    .add_enabled(ready, main_button(ui, say!("Crear MKV…", "Create MKV…")))
                     .clicked()
                 {
                     self.creator.open = true;
                     self.creator.files = Files::default();
                 }
                 if !tool {
-                    if ui.button("Buscar de nuevo").clicked() {
+                    if ui.button(t!("Buscar de nuevo", "Search again")).clicked() {
                         self.creator.tool = None;
                     }
-                    let text = "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.";
+                    let text = t!(
+                        "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.",
+                        "mkvmerge is missing. Install MKVToolNix or put mkvmerge.exe next to mkv-offset.exe."
+                    );
                     let color = palette(ui).b;
                     brief(ui, RichText::new(text).color(color));
                 } else if let Some(why) = &verdict.block {
                     let color = palette(ui).b;
-                    brief(ui, RichText::new(why).color(color));
+                    brief(ui, RichText::new(&**why).color(color));
                 } else {
                     brief(
                         ui,
-                        "Un archivo nuevo con las pistas que elijas de A y de B.",
+                        t!(
+                            "Un archivo nuevo con las pistas que elijas de A y de B.",
+                            "A new file with the tracks you choose from A and B."
+                        ),
                     );
                 }
             }
@@ -355,7 +385,7 @@ impl App {
             // Anclada al centro, saltaría si cambiara de alto: mide siempre lo mismo.
             let screen = ui.ctx().content_rect();
             let size = vec2(694., 540.).min(screen.size() - vec2(40., 80.));
-            Window::new("Crear MKV")
+            Window::new(t!("Crear MKV", "Create MKV"))
                 .id(Id::unique("ventana crear mkv"))
                 .open(&mut open)
                 .collapsible(false)
@@ -381,8 +411,11 @@ impl App {
         match state {
             State::Working(_) | State::Checking => {
                 let (n, text) = match state {
-                    State::Working(n) => (*n, format!("Creando {n} %")),
-                    _ => (100, "Comprobando el archivo…".into()),
+                    State::Working(n) => (*n, tf!("Creando {n} %", "Creating {n}%")),
+                    _ => (
+                        100,
+                        t!("Comprobando el archivo…", "Checking the file…").into(),
+                    ),
                 };
                 ui.add(
                     ProgressBar::new(n as f32 / 100.)
@@ -391,8 +424,8 @@ impl App {
                 );
                 let job = self.creator.job.as_ref().unwrap();
                 if job.cancelling() {
-                    ui.label("Cancelando…");
-                } else if ui.button("Cancelar").clicked() {
+                    ui.label(t!("Cancelando…", "Cancelling…"));
+                } else if ui.button(t!("Cancelar", "Cancel")).clicked() {
                     job.cancel();
                 }
                 if short {
@@ -403,30 +436,33 @@ impl App {
                 ui.colored_label(
                     palette(ui).a,
                     if warnings.is_empty() {
-                        "MKV creado"
+                        t!("MKV creado", "MKV created")
                     } else {
-                        "MKV creado, con advertencias"
+                        t!("MKV creado, con advertencias", "MKV created, with warnings")
                     },
                 );
-                if ui.button("Abrir carpeta").clicked() {
+                if ui.button(t!("Abrir carpeta", "Open folder")).clicked() {
                     reveal(path);
                 }
                 if short {
-                    self.another(ui, "Crear otro…");
+                    self.another(ui, t!("Crear otro…", "Create another…"));
                     ui.add(Label::new(name(path)).truncate());
                 }
             }
             State::Cancelled => {
-                ui.label("Cancelado. A y B siguen igual.");
+                ui.label(t!(
+                    "Cancelado. A y B siguen igual.",
+                    "Cancelled. A and B are unchanged."
+                ));
                 if short {
-                    self.another(ui, "Crear MKV…");
+                    self.another(ui, t!("Crear MKV…", "Create MKV…"));
                 }
             }
             State::Failed(e) => {
                 if short {
-                    self.another(ui, "Volver a intentar");
+                    self.another(ui, t!("Volver a intentar", "Try again"));
                 }
-                let text = RichText::new(format!("No se pudo crear: {e}"));
+                let text = RichText::new(tf!("No se pudo crear: {e}", "Could not create: {e}"));
                 let text = text.color(palette(ui).error);
                 if short {
                     brief(ui, text);
@@ -452,11 +488,15 @@ impl App {
         match state {
             State::Working(_) | State::Checking => {
                 page(ui, |ui| {
-                    ui.label(format!(
+                    ui.label(tf!(
                         "Guardando {}",
+                        "Saving {}",
                         self.creator.job.as_ref().unwrap().output().display()
                     ));
-                    ui.small("Puedes cerrar esta ventana y seguir usando el programa.");
+                    ui.small(t!(
+                        "Puedes cerrar esta ventana y seguir usando el programa.",
+                        "You can close this window and keep using the program."
+                    ));
                 });
                 line(ui, |ui| self.progress(ui, state, false));
             }
@@ -469,12 +509,12 @@ impl App {
                 });
                 line(ui, |ui| {
                     self.progress(ui, state, false);
-                    self.another(ui, "Crear otro…");
+                    self.another(ui, t!("Crear otro…", "Create another…"));
                 });
             }
             State::Cancelled | State::Failed(_) => {
                 page(ui, |ui| self.progress(ui, state, false));
-                line(ui, |ui| self.another(ui, "Volver"));
+                line(ui, |ui| self.another(ui, t!("Volver", "Back")));
             }
         }
     }
@@ -509,8 +549,8 @@ impl App {
                     c.sources = Some(s);
                     c.select(&self.slots);
                 }
-                Ok(Err(e)) => c.error = format!("{e:#}"),
-                Err(_) => c.error = "Lectura interrumpida".into(),
+                Ok(Err(e)) => c.error = Say::of(|| format!("{e:#}")),
+                Err(_) => c.error = say!("Lectura interrumpida", "Reading interrupted"),
             }
             self.creator.load = None;
         } else if c.sources.is_some() && c.measured != (self.slots[1].sub, self.slots[1].index) {
@@ -526,27 +566,36 @@ impl App {
     fn choices(&mut self, ui: &mut Ui, verdict: &Verdict) -> Option<bool> {
         let c = &mut self.creator;
         if let Some(why) = &verdict.block {
-            ui.colored_label(palette(ui).b, why);
+            ui.colored_label(palette(ui).b, &**why);
             return None;
         }
         let Some([a, b]) = &c.sources else {
             if c.error.is_empty() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Leyendo las pistas…");
+                    ui.label(t!("Leyendo las pistas…", "Reading tracks…"));
                 });
             } else {
-                ui.colored_label(palette(ui).error, &c.error);
+                ui.colored_label(palette(ui).error, &*c.error);
             }
             return None;
         };
-        ui.label("Se guarda un archivo nuevo. A y B no se modifican.");
+        ui.label(t!(
+            "Se guarda un archivo nuevo. A y B no se modifican.",
+            "A new file is saved. A and B are not modified."
+        ));
         ui.add_space(6.);
         let sync = verdict.sync;
-        ui.colored_label(palette(ui).a, "De A se copia lo marcado");
+        ui.colored_label(
+            palette(ui).a,
+            t!(
+                "De A se copia lo marcado",
+                "Checked tracks are copied from A"
+            ),
+        );
         let always = contents(a);
         if !always.is_empty() {
-            ui.label(format!("Siempre se copia: {always}"));
+            ui.label(tf!("Siempre se copia: {always}", "Always copied: {always}"));
         }
         if !c.kept.is_empty() {
             header(ui);
@@ -563,17 +612,23 @@ impl App {
                         brief(ui, language(&r.language));
                     }
                     2 if r.name.is_empty() => {
-                        brief(ui, RichText::new("Sin nombre").weak());
+                        brief(ui, RichText::new(t!("Sin nombre", "No name")).weak());
                     }
                     2 => {
                         brief(ui, &r.name);
                     }
                     _ if r.default && replaced => {
-                        ui.label("No")
-                            .on_hover_text("La marca pasa a la pista elegida de B.");
+                        ui.label(t!("No", "No")).on_hover_text(t!(
+                            "La marca pasa a la pista elegida de B.",
+                            "The flag moves to the track chosen from B."
+                        ));
                     }
                     _ => {
-                        ui.label(if r.default { "Sí" } else { "No" });
+                        ui.label(if r.default {
+                            t!("Sí", "Yes")
+                        } else {
+                            t!("No", "No")
+                        });
                     }
                 });
             });
@@ -581,22 +636,26 @@ impl App {
         ui.add_space(6.);
         ui.colored_label(
             palette(ui).b,
-            format!(
+            tf!(
                 "De B se agrega, {}{}",
+                "Added from B, {}{}",
                 if sync.ms == 0 && sync.ratio.is_none() {
-                    "sin moverla".into()
+                    t!("sin moverla", "without moving it").into()
                 } else {
-                    format!("con {:+} ms", sync.ms)
+                    tf!("con {:+} ms", "with {:+} ms", sync.ms)
                 },
                 if sync.ratio.is_some() {
-                    " y la velocidad corregida"
+                    t!(" y la velocidad corregida", " and corrected speed")
                 } else {
                     ""
                 }
             ),
         );
         if c.lost {
-            ui.label("Elige las pistas: no se pudo reconocer la que estás midiendo.");
+            ui.label(t!(
+                "Elige las pistas: no se pudo reconocer la que estás midiendo.",
+                "Choose the tracks: the one you are measuring could not be identified."
+            ));
         }
         let mut chosen = None;
         header(ui);
@@ -617,14 +676,15 @@ impl App {
                                 .selected_text(&text)
                                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                                 .show_ui(ui, |ui| {
-                                    for (code, _, text) in LANGUAGES {
+                                    for (code, _, names) in LANGUAGES {
+                                        let text = names[lang::current() as usize];
                                         if ui.selectable_label(r.language == code, text).clicked() {
                                             r.language = code.into();
                                             ui.close();
                                         }
                                     }
                                     ui.horizontal(|ui| {
-                                        ui.label("Otro código");
+                                        ui.label(t!("Otro código", "Other code"));
                                         let edit = TextEdit::singleline(&mut r.language);
                                         ui.add(edit.desired_width(60.));
                                     });
@@ -638,14 +698,17 @@ impl App {
                         let edit = TextEdit::singleline(&mut r.name)
                             .min_size(vec2(COLUMNS[1], 0.))
                             .desired_width(COLUMNS[1])
-                            .hint_text("Sin nombre");
+                            .hint_text(t!("Sin nombre", "No name"));
                         let shown = ui.add_enabled(r.on, edit);
                         whole(ui, shown, &r.name, COLUMNS[1] - 8.);
                     }
                     _ => {
                         if ui
                             .add_enabled(r.on, Checkbox::without_text(&mut r.default))
-                            .on_hover_text(DEFAULT_HELP)
+                            .on_hover_text(t!(
+                                "El reproductor la elige sola. Se quita esa marca a la pista de A del mismo tipo.",
+                                "The player picks it automatically. The A track of the same type loses this flag."
+                            ))
                             .changed()
                             && r.default
                         {
@@ -661,7 +724,10 @@ impl App {
             }
         }
         if sync.ratio.is_some() && c.rows.iter().any(|r| r.entry.kind == Kind::Audio) {
-            ui.colored_label(palette(ui).b, "B va a otra velocidad. Los subtítulos se corrigen al crear el archivo. El audio no: conviértelo antes con el comando de FFmpeg del panel de resultados y abre como B el archivo que resulte.");
+            ui.colored_label(palette(ui).b, t!(
+                    "B va a otra velocidad. Los subtítulos se corrigen al crear el archivo. El audio no: conviértelo antes con el comando de FFmpeg del panel de resultados y abre como B el archivo que resulte.",
+                    "B runs at a different speed. Subtitles are corrected when the file is created. Audio is not: convert it first with the FFmpeg command in the results panel and open the resulting file as B."
+                ));
         }
         let fonts = b.fonts.len();
         if fonts > 0
@@ -669,19 +735,23 @@ impl App {
                 .iter()
                 .any(|r| r.on && remux::styled(&r.entry.codec_id))
         {
-            ui.label(format!(
-                "También se {} de B para ver bien el subtítulo.",
-                if fonts == 1 {
-                    "copia 1 fuente".into()
-                } else {
-                    format!("copian {fonts} fuentes")
-                }
-            ));
+            ui.label(if fonts == 1 {
+                t!(
+                    "También se copia 1 fuente de B para ver bien el subtítulo.",
+                    "1 font from B is also copied so the subtitle displays correctly."
+                )
+                .into()
+            } else {
+                tf!(
+                    "También se copian {fonts} fuentes de B para ver bien el subtítulo.",
+                    "{fonts} fonts from B are also copied so the subtitle displays correctly."
+                )
+            });
         }
         ui.add_space(6.);
         ui.horizontal(|ui| {
-            ui.label("Guardar como");
-            if ui.button("Cambiar…").clicked()
+            tag(ui, say!("Guardar como", "Save as"));
+            if ui.add(button(ui, say!("Cambiar…", "Change…"))).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("Matroska", &["mkv"])
                     .set_directory(c.output.parent().unwrap_or(Path::new("")))
@@ -690,49 +760,54 @@ impl App {
             {
                 c.error = remux::check_output(&path, &a.path, &b.path)
                     .err()
-                    .map_or_else(String::new, |e| e.to_string());
+                    .map_or_else(Say::default, |e| Say::of(|| format!("{e}")));
                 c.output = path;
             }
             // Después del botón: un nombre largo no lo saca de la ventana.
             brief(ui, RichText::new(name(&c.output)).strong());
         });
         if let Some(folder) = c.output.parent() {
-            ui.add(Label::new(format!("En {}", folder.display())).truncate());
+            ui.add(Label::new(tf!("En {}", "In {}", folder.display())).truncate());
         }
         let mut doubts = verdict.doubts.clone();
         if c.missing > 0 {
-            doubts.push(format!(
-                "mkvmerge no reconoce {} de A: no {} en el archivo nuevo.",
-                if c.missing == 1 {
-                    "1 pista".into()
-                } else {
-                    format!("{} pistas", c.missing)
-                },
-                if c.missing == 1 {
-                    "estará"
-                } else {
-                    "estarán"
-                }
-            ));
+            doubts.push(if c.missing == 1 {
+                say!(
+                    "mkvmerge no reconoce 1 pista de A: no estará en el archivo nuevo.",
+                    "mkvmerge doesn't recognize 1 track from A: it won't be in the new file."
+                )
+            } else {
+                say!(
+                    "mkvmerge no reconoce {} pistas de A: no estarán en el archivo nuevo.",
+                    "mkvmerge doesn't recognize {} tracks from A: they won't be in the new file.",
+                    c.missing
+                )
+            });
         }
         let mut audios = (c.kept.iter().chain(&c.rows))
             .filter(|r| r.entry.kind == Kind::Audio)
             .peekable();
         if audios.peek().is_some() && !audios.any(|r| r.on) {
-            doubts.push("El archivo nuevo quedará sin audio.".into());
+            doubts.push(say!(
+                "El archivo nuevo quedará sin audio.",
+                "The new file will have no audio."
+            ));
         }
-        if let Some(note) = verdict.note {
+        if let Some(note) = &verdict.note {
             ui.add_space(6.);
-            ui.label(note);
+            ui.label(&**note);
         }
         if !doubts.is_empty() {
             ui.add_space(6.);
             for d in &doubts {
-                ui.colored_label(palette(ui).b, d);
+                ui.colored_label(palette(ui).b, &**d);
             }
             let mut sure = c.agreed == doubts;
             if ui
-                .checkbox(&mut sure, "Lo sé, crear de todos modos")
+                .checkbox(
+                    &mut sure,
+                    t!("Lo sé, crear de todos modos", "I understand, create anyway"),
+                )
                 .changed()
             {
                 c.agreed = if sure { doubts.clone() } else { vec![] };
@@ -744,7 +819,7 @@ impl App {
     fn launch(&mut self, ui: &mut Ui, sync: remux::Sync, sure: Option<bool>) {
         let c = &mut self.creator;
         let (Some([a, b]), Some(sure)) = (&c.sources, sure) else {
-            ui.add_enabled(false, main_button(ui, "Crear"));
+            ui.add_enabled(false, main_button(ui, say!("Crear", "Create")));
             return;
         };
         let tracks: Vec<_> = c
@@ -759,7 +834,10 @@ impl App {
             })
             .collect();
         let ready = !tracks.is_empty() && tracks.iter().all(|t| valid(&t.language)) && sure;
-        if ui.add_enabled(ready, main_button(ui, "Crear")).clicked() {
+        if ui
+            .add_enabled(ready, main_button(ui, say!("Crear", "Create")))
+            .clicked()
+        {
             let plan = Plan {
                 a: a.clone(),
                 b: b.clone(),
@@ -773,18 +851,33 @@ impl App {
             let tool = c.tool.clone().flatten().unwrap_or_default();
             match remux::start(&tool, plan) {
                 Ok(job) => c.job = Some(job),
-                Err(e) => c.error = format!("{e:#}"),
+                Err(e) => c.error = Say::of(|| format!("{e:#}")),
             }
         }
         if !c.error.is_empty() {
             let color = palette(ui).error;
-            brief(ui, RichText::new(&c.error).color(color));
+            brief(ui, RichText::new(&*c.error).color(color));
         } else if tracks.is_empty() {
-            brief(ui, "Elige al menos una pista de B.");
+            brief(
+                ui,
+                t!(
+                    "Elige al menos una pista de B.",
+                    "Choose at least one track from B."
+                ),
+            );
         } else if !sure {
-            brief(ui, "Para crear, marca «Lo sé» bajo los avisos.");
+            brief(
+                ui,
+                t!(
+                    "Para crear, marca «Lo sé» bajo los avisos.",
+                    "To create, check \"I understand\" below the warnings."
+                ),
+            );
         } else if !ready {
-            brief(ui, "Revisa el código de idioma.");
+            brief(
+                ui,
+                t!("Revisa el código de idioma.", "Check the language code."),
+            );
         }
     }
 }
@@ -792,6 +885,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{lang::Lang, ui::tests::translated};
     fn entry(id: u64, kind: Kind, ordinal: usize, codec_id: &str) -> Entry {
         Entry {
             id,
@@ -870,7 +964,7 @@ mod tests {
         app.points = vec![(20., 2000., Some(0.9)), (280., 5000., Some(0.9))];
         assert!(text(&mut app).contains("puede haber un corte"));
         app.points.clear();
-        app.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia".into()));
+        app.comparison.cuts = Some(say!("El offset cambia", "The offset changes"));
         load(&mut app);
         let shown = text(&mut app);
         assert!(shown.contains("Con cortes no se puede") && !shown.contains("Guardar como"));
@@ -995,7 +1089,77 @@ mod tests {
         assert_eq!(marks(&mut app), ["Sí", "Sí"]);
     }
     #[test]
+    fn todo_traducido() {
+        let speed = |app: &mut App| {
+            app.points = [(30., 928.8), (150., 5843.9), (270., 10758.9)]
+                .map(|(t, d)| (t, d, Some(0.9)))
+                .to_vec()
+        };
+        type State = (&'static str, fn(&mut App));
+        let changes: [State; 11] = [
+            ("sin medir", |_| {}),
+            ("a mano", |app| app.offset = 2500.),
+            ("velocidad", speed),
+            ("cortes", |app| {
+                app.comparison.cuts = Some(say!("El offset cambia", "The offset changes"))
+            }),
+            ("sin pistas de B", |app| app.creator.rows[0].on = false),
+            ("sin audio", |app| {
+                app.creator.kept[0].on = false;
+                app.creator.rows[0].on = false;
+                app.creator.rows[1].on = true;
+            }),
+            ("falta una pista", |app| app.creator.missing = 1),
+            ("faltan pistas", |app| {
+                app.creator.missing = 2;
+                app.creator.lost = true;
+            }),
+            ("código", |app| {
+                app.creator.agreed = app.verdict().doubts;
+                app.creator.rows[0].language = "?".into();
+            }),
+            ("leyendo", |app| app.creator.sources = None),
+            ("sin mkvmerge", |app| {
+                app.creator.tool = Some(None);
+                app.creator.open = false;
+            }),
+        ];
+        for (state, change) in changes {
+            translated(state, || {
+                let mut app = app();
+                load(&mut app);
+                change(&mut app);
+                let ctx = Context::default();
+                for _ in 0..3 {
+                    frame(&mut app, &ctx, vec![]);
+                }
+                frame(&mut app, &ctx, vec![])
+            });
+        }
+    }
+    #[test]
+    fn lo_aceptado_vale_en_ambos_idiomas() {
+        let mut app = app();
+        load(&mut app);
+        app.offset = 2500.;
+        text(&mut app);
+        app.creator.agreed = app.verdict().doubts;
+        assert!(!text(&mut app).contains("Para crear, marca"));
+        lang::with(Lang::En, || {
+            let shown = text(&mut app);
+            assert!(shown.contains("I understand, create anyway"));
+            assert!(!shown.contains("To create, check"));
+            app.creator.agreed.clear();
+            assert!(text(&mut app).contains("To create, check"));
+        });
+    }
+    #[test]
     fn columnas_alineadas() {
+        for lang in Lang::ALL {
+            lang::with(lang, columnas_alineadas_en);
+        }
+    }
+    fn columnas_alineadas_en() {
         let mut app = app();
         load(&mut app);
         let ctx = Context::default();
@@ -1004,7 +1168,14 @@ mod tests {
                 frame(app, &ctx, vec![]);
             }
             let all = frame(app, &ctx, vec![]);
-            ["Pista", "Idioma", "Nombre", "Predeterminada", "Audio 1 "].map(|name| {
+            [
+                t!("Pista", "Track"),
+                t!("Idioma", "Language"),
+                t!("Nombre", "Name"),
+                t!("Predeterminada", "Default"),
+                "Audio 1 ",
+            ]
+            .map(|name| {
                 let found = all.iter().filter(|t| t.text.starts_with(name));
                 let found: Vec<_> = found.map(|t| (t.rect.min.x, t.cut)).collect();
                 assert_eq!(found.len(), 2, "{name}");
@@ -1074,7 +1245,7 @@ mod tests {
             let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
             out.textures_delta.clear();
             let found = crate::ui::tests::texts(&out);
-            let found = found.iter().find(|t| t.text == "Crear");
+            let found = found.iter().find(|t| t.text == t!("Crear", "Create"));
             button = found.map_or(Rect::NOTHING, |t| t.rect);
         }
         let area = ctx.memory(|m| m.area_rect(Id::unique("ventana crear mkv")));
@@ -1082,6 +1253,11 @@ mod tests {
     }
     #[test]
     fn la_ventana_no_cambia_de_tamano() {
+        for lang in Lang::ALL {
+            lang::with(lang, la_ventana_no_cambia_de_tamano_en);
+        }
+    }
+    fn la_ventana_no_cambia_de_tamano_en() {
         for screen in [vec2(1540., 820.), vec2(1100., 680.), vec2(1100., 400.)] {
             let mut app = app();
             load(&mut app);
@@ -1105,7 +1281,10 @@ mod tests {
                     }
                 },
                 |app| app.creator.kept.iter_mut().for_each(|r| r.on = false),
-                |app| app.creator.error = "No hay espacio ".repeat(30),
+                |app| {
+                    app.creator.error =
+                        Say::of(|| t!("No hay espacio ", "Not enough space ").repeat(30))
+                },
                 |app| app.creator.rows.iter_mut().for_each(|r| r.on = false),
                 |app| {
                     let c = &mut app.creator;
@@ -1124,9 +1303,7 @@ mod tests {
                         .map(|(t, d)| (t, d, Some(0.9)))
                         .to_vec()
                 },
-                |app| {
-                    app.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia".into()))
-                },
+                |app| app.comparison.cuts = Some(say!("El offset cambia", "The offset changes")),
                 // Leyendo las pistas.
                 |app| {
                     app.comparison.cuts = None;
@@ -1145,6 +1322,10 @@ mod tests {
         assert_eq!(language("spa"), "Español (spa)");
         assert_eq!(language("es-419"), "Español latino (es-419)");
         assert_eq!(language("eu"), "eu");
+        lang::with(Lang::En, || {
+            assert_eq!(language("spa"), "Spanish (spa)");
+            assert_eq!(language("pt-BR"), "Portuguese (Brazil) (pt-BR)");
+        });
         assert!(valid("pt-BR") && !valid("") && !valid("es:x"));
     }
 }

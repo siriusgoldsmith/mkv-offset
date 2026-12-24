@@ -1,5 +1,8 @@
 use super::*;
-use crate::decode::BLOCK;
+use crate::{
+    decode::BLOCK,
+    lang::{say, t},
+};
 
 #[derive(Default, PartialEq, Clone, Copy)]
 pub(super) enum Mode {
@@ -16,25 +19,31 @@ pub(super) struct View {
 }
 impl View {
     pub fn controls(&mut self, ui: &mut Ui, subs: bool) {
-        ui.label("Vista");
+        tag(ui, say!("Vista", "View"));
         for (mode, name) in [
-            (Mode::Spectrum, "Espectrograma"),
-            (Mode::Wave, "Onda"),
-            (Mode::Flux, "Transitorios"),
+            (Mode::Spectrum, say!("Espectrograma", "Spectrogram")),
+            (Mode::Wave, say!("Onda", "Waveform")),
+            (Mode::Flux, say!("Transitorios", "Transients")),
         ] {
-            ui.selectable_value(&mut self.mode, mode, name);
+            let button = Button::selectable(self.mode == mode, &*name);
+            if ui.add(button.min_size(room(ui, &name))).clicked() {
+                self.mode = mode;
+            }
         }
         // Siempre están: lo que no corresponde a la vista solo se desactiva.
         let wave = self.mode == Mode::Wave;
-        for (linear, name) in [(false, "dB"), (true, "Lineal")] {
-            let button = Button::selectable(wave && self.linear == linear, name);
-            if ui.add_enabled(wave, button).clicked() {
+        for (linear, name) in [(false, say!("dB", "dB")), (true, say!("Lineal", "Linear"))] {
+            let button = Button::selectable(wave && self.linear == linear, &*name);
+            if ui
+                .add_enabled(wave, button.min_size(room(ui, &name)))
+                .clicked()
+            {
                 self.linear = linear;
             }
         }
         ui.add_enabled(
             subs || self.mode != Mode::Spectrum,
-            Checkbox::new(&mut self.overlay, "Superponer"),
+            Checkbox::new(&mut self.overlay, t!("Superponer", "Overlay")),
         );
     }
     pub fn next(&mut self) {

@@ -1,6 +1,9 @@
 // Colores de los dos temas y el tema elegido, que se recuerda entre sesiones.
 use super::*;
-use crate::{lang::Lang, settings::Settings};
+use crate::{
+    lang::{Lang, t},
+    settings::Settings,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Palette {
@@ -185,9 +188,9 @@ impl Choice {
     /// Dice a qué tema cambia.
     pub fn button(&mut self, ui: &mut Ui) {
         let name = if self.settings.dark {
-            "Modo claro"
+            t!("Modo claro", "Light mode")
         } else {
-            "Modo oscuro"
+            t!("Modo oscuro", "Dark mode")
         };
         if fixed(ui, WIDTH, Button::new(name)).clicked() {
             self.toggle(ui.ctx());
@@ -236,7 +239,10 @@ fn browse(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tests::{opened, texts};
+    use crate::{
+        lang::{self, say},
+        ui::tests::{opened, still, texts},
+    };
     use eframe::egui::Event as Input;
 
     fn luminance(c: Color32) -> f32 {
@@ -370,6 +376,67 @@ mod tests {
         assert!(all.iter().any(|t| t.text == "Modo claro"));
         frame(vec![Input::PointerMoved(link), button(link, true)]);
         assert_eq!(frame(vec![button(link, false)]).2, [GITHUB]);
+    }
+    #[test]
+    fn cambiar_de_idioma_no_mueve_nada() {
+        // Restaura el idioma de este hilo al terminar.
+        lang::with(Lang::Es, || {
+            let size = vec2(1100., 680.);
+            let ctx = Context::default();
+            let mut app = opened(["a.mkv", "b.mkv"]);
+            install(&ctx, false);
+            app.message = say!("Sin coincidencia clara", "No clear match");
+            let mut frame = |events: Vec<Input>| {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| app.body(ui));
+                out.textures_delta.clear();
+                texts(&out)
+            };
+            let button = |pos, pressed| Input::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            let mut choose = |now: Lang, next: Lang| {
+                for name in [now.name(), next.name()] {
+                    let mut all = vec![];
+                    for _ in 0..4 {
+                        all = frame(vec![]);
+                    }
+                    let pos = all.iter().find(|t| t.text == name).unwrap().rect.center();
+                    frame(vec![Input::PointerMoved(pos), button(pos, true)]);
+                    frame(vec![button(pos, false)]);
+                }
+                // El puntero fuera, y los cuadros que tarda en cerrarse la lista.
+                frame(vec![Input::PointerGone]);
+                let mut all = vec![];
+                for _ in 0..30 {
+                    all = frame(vec![]);
+                }
+                assert_eq!(lang::current(), next);
+                let shown = |text: &str| all.iter().any(|t| t.text == text);
+                assert_eq!(shown("Sin coincidencia clara"), next == Lang::Es);
+                assert_eq!(shown("No clear match"), next == Lang::En);
+                assert!(shown(next.name()) && !shown(now.name()));
+                still(&all, size, next.name())
+            };
+            let english = choose(Lang::Es, Lang::En);
+            let spanish = choose(Lang::En, Lang::Es);
+            assert_eq!(english.len(), spanish.len());
+            for ((name, a), (_, b)) in english.iter().zip(&spanish) {
+                // Los rótulos se alinean a la izquierda y los botones, al centro.
+                let moved = (a.left() - b.left())
+                    .abs()
+                    .min((a.center().x - b.center().x).abs());
+                assert!(moved < 1. && a.y_range() == b.y_range(), "{name} {a} {b}");
+            }
+            assert_eq!(choose(Lang::Es, Lang::En), english);
+        });
     }
     #[test]
     fn el_panel_se_desplaza_sin_mover_boton_ni_link() {

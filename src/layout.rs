@@ -1,6 +1,7 @@
 // Medidas y celdas de la ventana. Ninguna medida depende del estado: así los controles no
 // cambian de lugar.
 use super::*;
+use crate::lang::{self, Lang, Say, t, tf};
 
 pub(super) const ROW: f32 = 22.;
 pub(super) const GAP: f32 = 4.;
@@ -47,6 +48,30 @@ pub(super) fn fixed(ui: &mut Ui, width: f32, widget: impl Widget) -> Response {
     let layout = Layout::centered_and_justified(Direction::LeftToRight);
     area(ui, size, layout, |ui| ui.add(widget))
 }
+/// Ancho del texto en el idioma en que es más largo: cambiar de idioma no mueve a los vecinos.
+fn widest(ui: &Ui, text: &Say, style: TextStyle) -> f32 {
+    let width = |l| {
+        lang::with(l, || {
+            let wrap = Some(TextWrapMode::Extend);
+            let g = WidgetText::from(&**text).into_galley(ui, wrap, f32::INFINITY, style.clone());
+            g.size().x
+        })
+    };
+    Lang::ALL.map(width).into_iter().fold(0., f32::max)
+}
+/// Tamaño mínimo de un botón con ese texto, igual en ambos idiomas.
+pub(super) fn room(ui: &Ui, text: &Say) -> Vec2 {
+    let pad = 2. * ui.spacing().button_padding.x;
+    vec2(widest(ui, text, TextStyle::Button) + pad, 0.)
+}
+pub(super) fn button(ui: &Ui, text: Say) -> Button<'static> {
+    Button::new(text.to_string()).min_size(room(ui, &text))
+}
+/// Rótulo de lo que tiene a la derecha.
+pub(super) fn tag(ui: &mut Ui, text: Say) {
+    let width = widest(ui, &text, TextStyle::Body);
+    cell(ui, width, |ui| ui.add(Label::new(&*text).extend()));
+}
 /// Texto de una línea. Si no cabe, egui muestra el completo al pasar el puntero.
 pub(super) fn brief(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
     ui.add(Label::new(text).truncate())
@@ -75,7 +100,7 @@ pub(super) fn command_list(ui: &mut Ui, note: &str, commands: Vec<String>) {
     });
     for cmd in commands {
         line(ui, |ui| {
-            if ui.button("Copiar").clicked() {
+            if ui.button(t!("Copiar", "Copy")).clicked() {
                 ui.ctx().copy_text(cmd.clone())
             }
             brief(ui, RichText::new(cmd).monospace())
@@ -84,7 +109,10 @@ pub(super) fn command_list(ui: &mut Ui, note: &str, commands: Vec<String>) {
 }
 pub(super) fn outside(first: f64, last: f64) -> String {
     let (first, last) = (timestamp(first), timestamp(last));
-    format!("Fuera del video ({first} – {last})")
+    tf!(
+        "Fuera del video ({first} – {last})",
+        "Outside the video ({first} – {last})"
+    )
 }
 /// Recuadro con la proporción del video, haya imagen o no, y una línea fija debajo.
 /// El aviso va dentro: al centro o, con imagen, arriba y con los mismos colores en ambos temas.
@@ -144,7 +172,7 @@ pub(super) fn picture(
             let mut caption = timestamp(pts);
             if fps > 0. {
                 let n = ((pts - v.start_time) * fps).round() as i64;
-                caption.push_str(&format!(" · fot. ≈ {n}"));
+                caption.push_str(&tf!(" · fot. ≈ {n}", " · frame ≈ {n}"));
             }
             brief(ui, RichText::new(caption).monospace()).on_hover_text(format!(
                 "#{} · {} · {}×{} · {:.3} fps",

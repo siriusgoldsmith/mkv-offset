@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    lang::{Say, say, t, tf},
     probe::Sub,
     subs::{self, Cue, Measure},
 };
@@ -26,16 +27,17 @@ fn sub_label(s: &Sub) -> String {
         }
     }
     if let Some(n) = s.count {
-        parts.push(format!("{n} líneas"));
+        let lines = if n == 1 { "line" } else { "lines" };
+        parts.push(tf!("{n} líneas", "{n} {lines}"));
     }
     if !s.title.trim().is_empty() {
-        parts.push(format!("«{}»", s.title.trim()));
+        parts.push(tf!("«{}»", "\"{}\"", s.title.trim()));
     }
     let mut text = parts.join(" · ");
     if s.forced {
-        text.push_str(" (forzados)");
+        text.push_str(t!(" (forzados)", " (forced)"));
     } else if s.default {
-        text.push_str(" (predeterminada)");
+        text.push_str(t!(" (predeterminada)", " (default)"));
     }
     text
 }
@@ -80,7 +82,7 @@ impl<T> Job<T> {
     fn show(&self, ui: &mut Ui, name: &str) {
         let n = self.progress.percent.load(Relaxed).min(100);
         let part = ProgressBar::new(n as f32 / 100.).animate(true);
-        bar(ui, part, 145., &format!("{name} {n} %"));
+        bar(ui, part, 145., &tf!("{name} {n} %", "{name} {n}%"));
     }
 }
 
@@ -141,7 +143,7 @@ impl Index {
 pub(super) struct Captions {
     job: Option<Job<(Arc<Cues>, Index)>>,
     index: Index,
-    error: String,
+    error: Say,
 }
 impl Captions {
     pub(super) fn loading(&self) -> bool {
@@ -184,7 +186,7 @@ impl Slot {
                     self.cues = Some(c);
                     self.captions.index = index;
                 }
-                Ok(Err(e)) => self.captions.error = e.to_string(),
+                Ok(Err(e)) => self.captions.error = Say::of(|| format!("{e}")),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => self.captions.job = None,
             }
@@ -239,23 +241,29 @@ impl Slot {
                 }
                 if mixed {
                     ui.separator();
-                    ui.strong("Subtítulos");
+                    ui.strong(t!("Subtítulos", "Subtitles"));
                     choices(ui, &self.info.subs, &mut sub);
                 }
             });
         } else if both {
-            cell(ui, width, |ui| ui.weak("Sin audio"));
+            cell(ui, width, |ui| ui.weak(t!("Sin audio", "No audio")));
         }
         if both {
-            let voice = "Audio de A (voz)";
+            let voice = t!("Audio de A (voz)", "A audio (voice)");
             let now = sub.map_or_else(|| voice.to_owned(), |k| sub_label(&self.info.subs[k]));
-            let tip = format!("Comparar con: {now}");
-            combo(ui, "comparar", &format!("con {now}"), &tip, &mut |ui| {
-                ui.add_enabled_ui(!self.info.tracks.is_empty(), |ui| {
-                    ui.selectable_value(&mut sub, None, voice);
-                });
-                choices(ui, &self.info.subs, &mut sub);
-            });
+            let tip = tf!("Comparar con: {now}", "Compare with: {now}");
+            combo(
+                ui,
+                "comparar",
+                &tf!("con {now}", "with {now}"),
+                &tip,
+                &mut |ui| {
+                    ui.add_enabled_ui(!self.info.tracks.is_empty(), |ui| {
+                        ui.selectable_value(&mut sub, None, voice);
+                    });
+                    choices(ui, &self.info.subs, &mut sub);
+                },
+            );
         }
         if i == 1 && self.sub.is_some() && sub.is_none() {
             if index != self.index || self.audio.is_none() {
@@ -272,14 +280,14 @@ impl Slot {
     }
     pub(super) fn caption_state(&mut self, ui: &mut Ui) {
         if let Some(j) = &self.captions.job {
-            j.show(ui, "Subtítulos");
+            j.show(ui, t!("Subtítulos", "Subtitles"));
             return;
         }
         let retry = ui
-            .button("Reintentar")
-            .on_hover_text("Reintentar subtítulos")
+            .button(t!("Reintentar", "Retry"))
+            .on_hover_text(t!("Reintentar subtítulos", "Retry subtitles"))
             .clicked();
-        let error = RichText::new(&self.captions.error);
+        let error = RichText::new(&*self.captions.error);
         let color = palette(ui).error;
         brief(ui, error.color(color));
         if retry {
@@ -299,7 +307,7 @@ impl Slot {
         let t = &self.info.tracks[index];
         let a = Audio::empty(t.start, t.end.unwrap_or(self.info.duration));
         if a.len == 0 {
-            self.error = "Duración de audio desconocida".into();
+            self.error = say!("Duración de audio desconocida", "Unknown audio duration");
             self.audio = None;
             return;
         }
@@ -414,9 +422,17 @@ impl Slot {
 }
 fn choices(ui: &mut Ui, subs: &[Sub], selected: &mut Option<usize>) {
     for (k, s) in subs.iter().enumerate() {
-        let tip = if s.image() { "Imagen" } else { "Texto" };
+        let tip = if s.image() {
+            t!("Imagen", "Image")
+        } else {
+            t!("Texto", "Text")
+        };
         ui.selectable_value(selected, Some(k), sub_label(s))
-            .on_hover_text(format!("Subtítulo {} · {tip}", s.index + 1));
+            .on_hover_text(tf!(
+                "Subtítulo {} · {tip}",
+                "Subtitle {} · {tip}",
+                s.index + 1
+            ));
     }
 }
 
@@ -424,7 +440,7 @@ pub(super) struct Comparison {
     job: Option<Job<Measure>>,
     pub(super) window: f64,
     pub(super) range: f64,
-    pub(super) cuts: Option<crate::lang::Say>,
+    pub(super) cuts: Option<Say>,
 }
 impl Default for Comparison {
     fn default() -> Self {
@@ -513,12 +529,15 @@ impl App {
     /// Final de la fila de medición cuando B es un subtítulo.
     pub(super) fn comparison_state(&mut self, ui: &mut Ui) {
         if let Some(job) = &self.comparison.job {
-            job.show(ui, "Alineando");
-            if ui.button("Cancelar").clicked() {
+            job.show(ui, t!("Alineando", "Aligning"));
+            if ui.button(t!("Cancelar", "Cancel")).clicked() {
                 self.comparison.job = None;
             }
         } else if self.slots[0].sub.is_none() {
-            let note = "contra la voz, la precisión es de ~±150 ms: afina a oído o compara con un subtítulo de A";
+            let note = t!(
+                "contra la voz, la precisión es de ~±150 ms: afina a oído o compara con un subtítulo de A",
+                "against the voice, accuracy is ~±150 ms: fine-tune by ear or compare with a subtitle from A"
+            );
             brief(ui, RichText::new(note).small());
         }
     }
@@ -547,12 +566,21 @@ impl App {
                 if let Some(a) = reference {
                     return subs::align(&a, &cues);
                 }
-                anyhow::ensure!(bounds.1 > bounds.0, "Centro A fuera de la pista");
+                anyhow::ensure!(
+                    bounds.1 > bounds.0,
+                    say!(
+                        "Centro A fuera de la pista",
+                        "Center A is outside the track"
+                    )
+                );
                 let speech = subs::speech(&path, &track.unwrap(), bounds, &p)?;
-                anyhow::ensure!(!p.cancel.load(Relaxed), "Medición cancelada");
+                anyhow::ensure!(
+                    !p.cancel.load(Relaxed),
+                    say!("Medición cancelada", "Measurement cancelled")
+                );
                 anyhow::ensure!(
                     speech.start.is_finite() && speech.hz > 0. && !speech.level.is_empty(),
-                    "Sin datos de voz"
+                    say!("Sin datos de voz", "No voice data")
                 );
                 subs::align_speech(&speech, &cues, range, offset)
             };
@@ -565,19 +593,25 @@ impl App {
         };
         let result = match job.rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return,
-            Err(_) => Err(anyhow::anyhow!("Medición interrumpida")),
+            Err(_) => Err(anyhow::anyhow!(say!(
+                "Medición interrumpida",
+                "Measurement interrupted"
+            ))),
             Ok(r) => r,
         };
         self.comparison.job = None;
         match result {
             Ok(m) => self.apply_measure(&m),
-            Err(e) => self.message = e.to_string(),
+            Err(e) => self.message = Say::of(|| format!("{e}")),
         }
     }
     fn apply_measure(&mut self, m: &Measure) {
         // Medido con 25 pares reales: los correctos dan ≥ 0,28 y los que no se corresponden ≤ 0,11.
         if m.confidence < 0.2 {
-            self.message = "Sin coincidencia clara: el offset no cambió. Usa una pista completa (no forzada) o más ventana".into();
+            self.message = say!(
+                "Sin coincidencia clara: el offset no cambió. Usa una pista completa (no forzada) o más ventana",
+                "No clear match: offset unchanged. Use a full track (not forced) or a larger window"
+            );
             return;
         }
         self.history.commit(self.offset);
@@ -585,9 +619,12 @@ impl App {
         self.history.commit(self.offset);
         self.confidence = Some(m.confidence);
         self.message = if m.confidence < 0.35 {
-            "Confianza baja: comprueba a ojo".into()
+            say!(
+                "Confianza baja: comprueba a ojo",
+                "Low confidence: check by eye"
+            )
         } else {
-            String::new()
+            Say::default()
         };
         if self.comparison.cuts.take().is_some() {
             self.points.clear();
@@ -598,7 +635,7 @@ impl App {
                 .iter()
                 .map(|s| ((s.from + s.to) / 2., s.offset_ms, Some(s.confidence)))
                 .collect();
-            self.comparison.cuts = Some(crate::lang::Say::of(|| crate::cuts::notice(&m.segments)));
+            self.comparison.cuts = Some(Say::of(|| crate::cuts::notice(&m.segments)));
         } else if m.r != 1.
             && let Some(c) = &self.slots[1].cues
             && let (Some(first), Some(last)) = (c.list.first(), c.list.last())
@@ -641,9 +678,15 @@ fn commands(path: &str, tid: usize, charset: Option<&str>, d: f64, factor: &str)
 impl Slot {
     pub(super) fn caption_results(&self, ui: &mut Ui, index: usize, d: f64, factor: &str) {
         let note = if factor.is_empty() {
-            "Aplica el offset a la pista de subtítulos de B."
+            t!(
+                "Aplica el offset a la pista de subtítulos de B.",
+                "Applies the offset to B's subtitle track."
+            )
         } else {
-            "La razón de velocidad ajusta los tiempos del subtítulo de B."
+            t!(
+                "La razón de velocidad ajusta los tiempos del subtítulo de B.",
+                "The speed ratio adjusts the timing of B's subtitle."
+            )
         };
         let list = commands(
             &self.path.to_string_lossy(),

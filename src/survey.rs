@@ -185,8 +185,7 @@ impl Report {
                 ),
                 f.r,
                 f.d_ms,
-                f.suggested_ratio
-                    .unwrap_or(t!("razón estimada", "estimated ratio"))
+                f.ratio()
             ),
             Verdict::Cuts(s, rough) => format!(
                 "{}{}. {count}",

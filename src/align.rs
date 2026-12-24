@@ -1,4 +1,8 @@
-use crate::{decode::Audio, lang::say, spectrogram::Plan};
+use crate::{
+    decode::Audio,
+    lang::{say, t},
+    spectrogram::Plan,
+};
 use anyhow::{Result, ensure};
 use num_complex::Complex32;
 use rayon::prelude::*;
@@ -46,6 +50,13 @@ impl Fit {
             .find(|x| Some(x.0) == self.suggested_ratio)
             .map(|x| (x.1, x.2))
             .unwrap_or(((self.r * 1e9).round() as i64, 1_000_000_000))
+    }
+    /// Para mostrar: algunas razones conocidas son dos, «24/23.976 o 30/29.97».
+    pub fn ratio(self) -> String {
+        match self.suggested_ratio {
+            Some(s) => s.replace(" o ", t!(" o ", " or ")),
+            None => t!("razón estimada", "estimated ratio").into(),
+        }
     }
 }
 pub fn drift_fit(points: &[(f64, f64)]) -> Option<Fit> {

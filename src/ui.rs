@@ -1,6 +1,7 @@
 use crate::{
     align::{auto_align, drift_fit},
     decode::{Audio, Block, Progress},
+    lang::{Say, say, t, tf},
     probe::{Info, Track, probe},
 };
 use anyhow::Result;
@@ -33,15 +34,16 @@ fn tempo_command(path: &str, track: &Track, r: f64, d_ms: f64) -> String {
     } else {
         format!("adelay={shift:.6}s:all=1")
     };
+    let output = t!("B-ajustado.mka", "B-adjusted.mka");
     format!(
-        "ffmpeg -i \"{path}\" -map 0:a:{} -filter:a \"atempo={:.10},asetpts=PTS-STARTPTS,{timing}\" -c:a flac \"B-ajustado.mka\"",
+        "ffmpeg -i \"{path}\" -map 0:a:{} -filter:a \"atempo={:.10},asetpts=PTS-STARTPTS,{timing}\" -c:a flac \"{output}\"",
         track.index,
         1. / r
     )
 }
 fn label(t: &Track) -> String {
     let layout = if t.layout.is_empty() {
-        format!("{} canales", t.channels)
+        tf!("{} canales", "{} channels", t.channels)
     } else {
         t.layout.clone()
     };
@@ -62,11 +64,11 @@ fn label(t: &Track) -> String {
             .join(" "),
     );
     if !t.title.trim().is_empty() {
-        parts.push(format!("«{}»", t.title.trim()));
+        parts.push(tf!("«{}»", "\"{}\"", t.title.trim()));
     }
     let mut text = parts.join(" · ");
     if t.default {
-        text.push_str(" (predeterminada)");
+        text.push_str(t!(" (predeterminada)", " (default)"));
     }
     text
 }
@@ -172,7 +174,7 @@ enum Event {
     Info(Info, usize, Option<Ident>),
     Ready(Arc<Audio>),
     Chunk(usize, Arc<Block>, Analysis),
-    Error(String),
+    Error(Say),
 }
 #[derive(Default)]
 struct Slot {
@@ -194,7 +196,7 @@ struct Slot {
     audio: Option<Arc<Audio>>,
     progress: Arc<Progress>,
     job: Option<Receiver<Event>>,
-    error: String,
+    error: Say,
     detail: Vec<(usize, i16, i16)>,
     contour: Option<TextureHandle>,
     texture: Option<(views::Key, TextureHandle)>,
@@ -222,24 +224,29 @@ impl Slot {
                 }
                 if info.tracks.is_empty() {
                     tx.send(Event::Info(info, 0, ident))?;
-                    anyhow::bail!("El archivo no tiene audio")
+                    anyhow::bail!(say!("El archivo no tiene audio", "The file has no audio"))
                 }
                 let i = index
                     .unwrap_or_else(|| info.tracks.iter().position(|t| t.default).unwrap_or(0));
                 let t = info
                     .tracks
                     .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("Pista no disponible"))?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(say!("Pista no disponible", "Track not available"))
+                    })?
                     .clone();
                 let duration = t.end.unwrap_or(info.duration);
                 tx.send(Event::Info(info, i, ident))?;
                 let a = Audio::empty(t.start, duration);
-                anyhow::ensure!(a.len > 0, "Duración de audio desconocida");
+                anyhow::ensure!(
+                    a.len > 0,
+                    say!("Duración de audio desconocida", "Unknown audio duration")
+                );
                 let _ = tx.send(Event::Ready(Arc::new(a)));
                 Ok(())
             })();
             if let Err(e) = result {
-                let _ = tx.send(Event::Error(format!("{e:#}")));
+                let _ = tx.send(Event::Error(Say::of(|| format!("{e:#}"))));
             }
         });
     }
@@ -276,7 +283,7 @@ impl Slot {
                     self.job = None
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.error = "Proceso interrumpido".into();
+                    self.error = say!("Proceso interrumpido", "Process interrupted");
                     self.job = None
                 }
                 Err(_) => break,
@@ -327,7 +334,7 @@ impl Slot {
                     let pyramid = Analysis::new(&b);
                     Event::Chunk(i, b, pyramid)
                 }
-                Err(e) => Event::Error(format!("{e:#}")),
+                Err(e) => Event::Error(Say::of(|| format!("{e:#}"))),
             };
             drop(reservation);
             let _ = tx.send(event);
@@ -348,19 +355,19 @@ impl Slot {
                 ui.colored_label(
                     palette(ui).side(i),
                     if i == 0 {
-                        "A   Referencia"
+                        t!("A   Referencia", "A   Reference")
                     } else {
-                        "B   A alinear"
+                        t!("B   A alinear", "B   To align")
                     },
                 )
             });
-            if fixed(ui, OPEN, Button::new("Abrir…")).clicked()
+            if fixed(ui, OPEN, Button::new(t!("Abrir…", "Open…"))).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter(
                         if i == 0 {
                             "Matroska"
                         } else {
-                            "Matroska y subtítulos"
+                            t!("Matroska y subtítulos", "Matroska and subtitles")
                         },
                         captions::extensions(i),
                     )
@@ -391,9 +398,9 @@ impl Slot {
         (rect, false, old != self.sub)
     }
     fn show_error(&mut self, ui: &mut Ui) {
-        let retry = self.audio.is_some() && ui.button("Reintentar").clicked();
+        let retry = self.audio.is_some() && ui.button(t!("Reintentar", "Retry")).clicked();
         let color = palette(ui).error;
-        brief(ui, RichText::new(&self.error).color(color));
+        brief(ui, RichText::new(&*self.error).color(color));
         if retry {
             self.error.clear();
         }
@@ -405,7 +412,7 @@ impl Slot {
         if audio && (self.all || self.manual.is_some()) {
             let mut cancel = false;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                cancel = ui.button("Cancelar").clicked();
+                cancel = ui.button(t!("Cancelar", "Cancel")).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     if !self.show_problem(ui) {
                         self.show_progress(ui);
@@ -447,7 +454,12 @@ impl Slot {
         let Some(a) = &self.audio else { return };
         let (done, all) = (a.blocks.iter().flatten().count(), a.blocks.len());
         let part = ProgressBar::new(done as f32 / all as f32);
-        let r = bar(ui, part, 126., &format!("Analizando {done}/{all}"));
+        let r = bar(
+            ui,
+            part,
+            126.,
+            &tf!("Analizando {done}/{all}", "Analyzing {done}/{all}"),
+        );
         if let Some(k) = self.active.filter(|_| self.job.is_some()) {
             let lo = a.start + k as f64 * 10.;
             let clock = |v| timestamp(v).split('.').next().unwrap().to_owned();
@@ -466,11 +478,11 @@ impl Slot {
                 if i == 1 && self.sub.is_some() || i == 0 && !self.info.subs.is_empty() {
                     ""
                 } else if self.job.is_some() {
-                    "Preparando audio…"
+                    t!("Preparando audio…", "Preparing audio…")
                 } else if i == 0 {
-                    "Suelta aquí la referencia A"
+                    t!("Suelta aquí la referencia A", "Drop reference A here")
                 } else {
-                    "Suelta aquí el archivo B"
+                    t!("Suelta aquí el archivo B", "Drop file B here")
                 },
                 FontId::proportional(16.),
                 look.muted,
@@ -581,7 +593,7 @@ struct Preview {
     cache: std::collections::VecDeque<Cached>,
     wanted: Option<(f64, std::time::Instant)>,
     running: Option<(f64, Receiver<Result<crate::video::Frame>>)>,
-    error: Option<String>,
+    error: Option<Say>,
 }
 struct Cached {
     number: i64,
@@ -594,13 +606,13 @@ impl Slot {
     fn preview_at(&mut self, ui: &mut Ui, t: f64) {
         let Some(v) = &self.info.video else {
             let text = if self.path.as_os_str().is_empty() {
-                "Abre un archivo A"
+                t!("Abre un archivo A", "Open a file A")
             } else if self.job.is_some() {
-                "Leyendo archivo…"
+                t!("Leyendo archivo…", "Reading file…")
             } else if !self.error.is_empty() {
                 &self.error
             } else {
-                "A no tiene video"
+                t!("A no tiene video", "A has no video")
             };
             picture(ui, None, None, false, text);
             return;
@@ -639,7 +651,7 @@ impl Slot {
                         });
                         p.cache.truncate(48);
                     }
-                    Err(e) => p.error = Some(e.to_string()),
+                    Err(e) => p.error = Some(Say::of(|| format!("{e}"))),
                 }
             }
             p.running = None;
@@ -661,12 +673,12 @@ impl Slot {
         let loading = p.error.is_none() && hit.is_none();
         let mut notes = Vec::new();
         if front.is_some_and(|f| f.fallback) {
-            notes.push("HDR sin conversión a SDR");
+            notes.push(t!("HDR sin conversión a SDR", "HDR not converted to SDR"));
         }
         notes.extend(p.error.as_deref());
         let warn = !notes.is_empty();
         if loading {
-            notes.push("Cargando…");
+            notes.push(t!("Cargando…", "Loading…"));
         }
         let image = front.map(|f| (f.texture.id(), f.pts));
         self.picture_rect = picture(ui, Some(v), image, warn, &notes.join(" · "));
@@ -847,7 +859,7 @@ struct App {
     history: History,
     confidence: Option<f64>,
     pending: Option<(f64, Receiver<Measurement>)>,
-    message: String,
+    message: Say,
 }
 impl Default for App {
     fn default() -> Self {
@@ -876,7 +888,7 @@ impl Default for App {
             history: History::default(),
             confidence: None,
             pending: None,
-            message: String::new(),
+            message: Say::default(),
         }
     }
 }
@@ -1130,7 +1142,7 @@ impl App {
         line(ui, |ui| {
             self.view.controls(ui, self.slots[1].sub.is_some());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Ver todo").clicked() {
+                if ui.add(button(ui, say!("Ver todo", "View all"))).clicked() {
                     self.fit()
                 }
             });
@@ -1139,12 +1151,18 @@ impl App {
     fn analysis_row(&mut self, ui: &mut Ui) {
         let count = if self.sub_mode() { 1 } else { 2 };
         line(ui, |ui| {
-            ui.label("Análisis inicial");
+            tag(ui, say!("Análisis inicial", "Initial analysis"));
             let initial = DragValue::new(&mut self.initial).range(1..=180);
             fixed(ui, 56., initial.suffix(" s"));
             if ui
-                .add_enabled(self.span > 180., Button::new("Analizar vista"))
-                .on_disabled_hover_text("Con hasta 180 s a la vista se analiza solo")
+                .add_enabled(
+                    self.span > 180.,
+                    button(ui, say!("Analizar vista", "Analyze view")),
+                )
+                .on_disabled_hover_text(t!(
+                    "Con hasta 180 s a la vista se analiza solo",
+                    "Up to 180 s in view is analyzed automatically"
+                ))
                 .clicked()
             {
                 for (s, shift) in self.slots[..count]
@@ -1155,7 +1173,10 @@ impl App {
                     s.manual = Some((c - self.span / 2., c + self.span / 2.));
                 }
             }
-            if ui.button("Analizar todo").clicked() {
+            if ui
+                .add(button(ui, say!("Analizar todo", "Analyze all")))
+                .clicked()
+            {
                 for s in &mut self.slots[..count] {
                     s.all = true;
                 }
@@ -1166,12 +1187,21 @@ impl App {
             if self.span > 180. {
                 brief(
                     ui,
-                    "Vista muy amplia: acerca el zoom o pulsa Analizar vista",
+                    t!(
+                        "Vista muy amplia: acerca el zoom o pulsa Analizar vista",
+                        "View too wide: zoom in or click Analyze view"
+                    ),
                 );
             } else {
-                let help = "Rueda: zoom · Arrastra A: navegar · Arrastra B: ajustar";
+                let help = t!(
+                    "Rueda: zoom · Arrastra A: navegar · Arrastra B: ajustar",
+                    "Wheel: zoom · Drag A: navigate · Drag B: adjust"
+                );
                 let help = Label::new(RichText::new(help).weak()).truncate();
-                ui.add(help.show_tooltip_when_elided(false)).on_hover_text("Rueda para ampliar · Arrastra A para navegar y B para ajustar · Botón derecho o central para navegar en ambos carriles");
+                ui.add(help.show_tooltip_when_elided(false)).on_hover_text(t!(
+                    "Rueda para ampliar · Arrastra A para navegar y B para ajustar · Botón derecho o central para navegar en ambos carriles",
+                    "Wheel to zoom · Drag A to navigate and B to adjust · Right or middle button to navigate in both lanes"
+                ));
             }
         });
     }
@@ -1180,19 +1210,19 @@ impl App {
         for (undo, name, tip, enabled) in [
             (
                 false,
-                "Rehacer",
-                "Ctrl+Y o Ctrl+Mayús+Z",
+                say!("Rehacer", "Redo"),
+                t!("Ctrl+Y o Ctrl+Mayús+Z", "Ctrl+Y or Ctrl+Shift+Z"),
                 !self.history.undone.is_empty(),
             ),
             (
                 true,
-                "Deshacer",
+                say!("Deshacer", "Undo"),
                 "Ctrl+Z",
                 !self.history.done.is_empty() || self.offset != self.history.settled,
             ),
         ] {
             if ui
-                .add_enabled(enabled, Button::new(name))
+                .add_enabled(enabled, button(ui, name))
                 .on_hover_text(tip)
                 .clicked()
             {
@@ -1207,13 +1237,13 @@ impl App {
             (1., "1", 36.),
             (10., "10", 42.),
             (100., "100", 48.),
-            (1000. / self.fps, "1 fot.", 58.),
+            (1000. / self.fps, t!("1 fot.", "1 fr."), 58.),
         ];
         line(ui, |ui| {
             ui.strong("Offset B");
             let zero = Button::new("0");
             if fixed(ui, 30., zero)
-                .on_hover_text("Vuelve a 0 ms")
+                .on_hover_text(t!("Vuelve a 0 ms", "Goes back to 0 ms"))
                 .clicked()
             {
                 self.offset = 0.;
@@ -1257,7 +1287,7 @@ impl App {
         let subs = self.sub_mode();
         let whole = subs && self.slots[0].sub.is_some();
         line(ui, |ui| {
-            ui.label("Centro A");
+            tag(ui, say!("Centro A", "Center A"));
             cell(ui, 104., |ui| ui.monospace(timestamp(self.center)));
             let (window, range) = if subs {
                 (&mut self.comparison.window, &mut self.comparison.range)
@@ -1265,19 +1295,24 @@ impl App {
                 (&mut self.window, &mut self.range)
             };
             for (name, value, limits) in [
-                ("Ventana", window, 1.0..=3600.),
-                ("Rango ±", range, 0.01..=300.),
+                (say!("Ventana", "Window"), window, 1.0..=3600.),
+                (say!("Rango ±", "Range ±"), range, 0.01..=300.),
             ] {
-                ui.label(name);
+                tag(ui, name);
                 cell(ui, 62., |ui| {
                     ui.add_enabled_ui(!whole, |ui| {
                         fixed(ui, 62., DragValue::new(value).range(limits).suffix(" s"))
-                            .on_disabled_hover_text("Contra un subtítulo se usa la pista completa")
+                            .on_disabled_hover_text(t!(
+                                "Contra un subtítulo se usa la pista completa",
+                                "The full track is used against a subtitle"
+                            ))
                     })
                 });
             }
             let look = palette(ui);
-            let align = Button::new(RichText::new("Auto-alinear").color(look.on_main));
+            let name = say!("Auto-alinear", "Auto-align");
+            let align =
+                Button::new(RichText::new(&*name).color(look.on_main)).min_size(room(ui, &name));
             if ui
                 .add_enabled(self.can_align(), align.fill(look.a))
                 .clicked()
@@ -1291,7 +1326,10 @@ impl App {
                 }
             }
             if ui
-                .add_enabled(self.can_mark(), Button::new("Fijar punto"))
+                .add_enabled(
+                    self.can_mark(),
+                    button(ui, say!("Fijar punto", "Add point")),
+                )
                 .clicked()
             {
                 self.points.retain(|p| (p.0 - self.center).abs() > 0.0005);
@@ -1310,9 +1348,12 @@ impl App {
     fn notices(&self, ui: &mut Ui) {
         line(ui, |ui| {
             let busy = if self.preparing.is_some() {
-                Some("Analizando tramos para auto-alinear…")
+                Some(t!(
+                    "Analizando tramos para auto-alinear…",
+                    "Analyzing sections to auto-align…"
+                ))
             } else {
-                self.pending.as_ref().map(|_| "Alineando…")
+                self.pending.as_ref().map(|_| t!("Alineando…", "Aligning…"))
             };
             let look = palette(ui);
             let mut errors = vec![(look.error, &self.message), (look.b, &self.play.error)];
@@ -1322,7 +1363,10 @@ impl App {
                 && self.confidence.is_none()
                 && errors.is_empty()
             {
-                brief(ui, RichText::new("Flechas: ±1 ms · Mayús: ±10 ms · Ctrl: 1 fotograma · Espacio: reproducir · R: repetir · V: vista").weak());
+                brief(ui, RichText::new(t!(
+                    "Flechas: ±1 ms · Mayús: ±10 ms · Ctrl: 1 fotograma · Espacio: reproducir · R: repetir · V: vista",
+                    "Arrows: ±1 ms · Shift: ±10 ms · Ctrl: 1 frame · Space: play · R: loop · V: view"
+                )).weak());
                 return;
             }
             if let Some(text) = busy {
@@ -1330,16 +1374,18 @@ impl App {
                 ui.label(text);
             }
             if self.play.loading {
-                ui.label("Cargando…");
+                ui.label(t!("Cargando…", "Loading…"));
             }
             if let Some(c) = self.confidence {
-                ui.label(format!("Confianza {:.1} %", 100. * c));
+                ui.label(tf!("Confianza {:.1} %", "Confidence {:.1}%", 100. * c));
             }
             // Si hay dos mensajes, cada uno tiene su mitad.
             let gap = ui.spacing().item_spacing.x;
             let width = ui.available_width() / errors.len().max(1) as f32 - gap;
             for (color, text) in errors {
-                cell(ui, width, |ui| brief(ui, RichText::new(text).color(color)));
+                cell(ui, width, |ui| {
+                    brief(ui, RichText::new(&**text).color(color))
+                });
             }
         });
     }
@@ -1382,23 +1428,31 @@ impl App {
         let size = vec2(ui.available_width(), RESULTS);
         area(ui, size, Layout::left_to_right(Align::Min), |ui| {
             // Mitad y mitad, salvo que no quepa la fila de un punto.
-            let half = (ui.available_width() / 2.).max(430.);
+            let half = (ui.available_width() / 2.).max(454.);
             column(ui, vec2(half, RESULTS), |ui| self.point_list(ui));
             let rest = vec2(ui.available_width(), RESULTS);
             column(ui, rest, |ui| self.offset_results(ui));
         });
     }
     fn point_list(&mut self, ui: &mut Ui) {
-        line(ui, |ui| ui.strong("Puntos de medición"));
+        line(ui, |ui| {
+            ui.strong(t!("Puntos de medición", "Measured points"))
+        });
         let mut remove = None;
         let scroll = ScrollArea::vertical().id_salt("puntos").auto_shrink(false);
         scroll.show(ui, |ui| {
             if self.points.is_empty() {
                 // Con subtítulos en B no existe ese botón.
                 ui.weak(if self.sub_mode() {
-                    "Aún no hay puntos. Usa Fijar punto"
+                    t!(
+                        "Aún no hay puntos. Usa Fijar punto",
+                        "No points yet. Use Add point"
+                    )
                 } else {
-                    "Aún no hay puntos. Usa Fijar punto o Medir toda la película"
+                    t!(
+                        "Aún no hay puntos. Usa Fijar punto o Medir toda la película",
+                        "No points yet. Use Add point or Measure whole movie"
+                    )
                 });
             }
             for (j, &(t, d, c)) in self.points.iter().enumerate() {
@@ -1410,18 +1464,18 @@ impl App {
                     }
                     cell(ui, 102., |ui| ui.monospace(timestamp(t)));
                     cell(ui, 112., |ui| ui.monospace(format!("{d:+.3} ms")));
-                    cell(ui, 104., |ui| {
+                    cell(ui, 113., |ui| {
                         if let Some(v) = c {
-                            ui.label(format!("Confianza {:.1} %", v * 100.));
+                            ui.label(tf!("Confianza {:.1} %", "Confidence {:.1}%", v * 100.));
                         }
                     });
-                    if ui.button("Ir a").clicked() {
+                    if ui.add(button(ui, say!("Ir a", "Go to"))).clicked() {
                         self.center = t;
                         self.span = self.span.min(self.initial);
                         self.offset = d;
                         self.confidence = c;
                     }
-                    if ui.button("Borrar").clicked() {
+                    if ui.add(button(ui, say!("Borrar", "Delete"))).clicked() {
                         remove = Some(j)
                     }
                 });
@@ -1434,15 +1488,18 @@ impl App {
     fn offset_results(&mut self, ui: &mut Ui) {
         line(ui, |ui| {
             let action = if self.offset > 0. {
-                "retrasar B"
+                t!("retrasar B", "delay B")
             } else if self.offset < 0. {
-                "adelantar B"
+                t!("adelantar B", "advance B")
             } else {
-                "sin cambio"
+                t!("sin cambio", "no change")
             };
             let s = format!("Offset: {:+.2} ms ({action})", self.offset);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Copiar offset").clicked() {
+                if ui
+                    .add(button(ui, say!("Copiar offset", "Copy offset")))
+                    .clicked()
+                {
                     ui.ctx().copy_text(format!("{:.3}", self.offset))
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1466,13 +1523,19 @@ impl App {
             let path = b.path.display();
             let (note, tid, ffmpeg) = if let Some((o, p)) = ratio {
                 (
-                    "Subtítulos: sustituye TID por su ID. En audio, estirar marcas de tiempo puede causar cortes. FFmpeg cambia el tempo sin alterar el tono y aplica el desfase.",
+                    t!(
+                        "Subtítulos: sustituye TID por su ID. En audio, estirar marcas de tiempo puede causar cortes. FFmpeg cambia el tempo sin alterar el tono y aplica el desfase.",
+                        "Subtitles: replace TID with their ID. For audio, stretching timestamps can cause gaps. FFmpeg changes the tempo without altering the pitch and applies the offset."
+                    ),
                     "TID".to_owned(),
                     tempo_command(&path.to_string(), track, o as f64 / p as f64, d),
                 )
             } else {
                 (
-                    "El mismo retraso sirve para audios y subtítulos de B.",
+                    t!(
+                        "El mismo retraso sirve para audios y subtítulos de B.",
+                        "The same delay works for audio and subtitles from B."
+                    ),
                     track.tid.to_string(),
                     format!("ffmpeg -itsoffset {:.6} -i \"{path}\"", d / 1000.),
                 )
@@ -1500,7 +1563,10 @@ impl App {
         };
         let doubtful = fitted.len() < self.points.len();
         if doubtful {
-            ui.small("Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo en momentos con música o efectos.");
+            ui.small(t!(
+                "Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo en momentos con música o efectos.",
+                "Points with confidence below 12% differ and are not used: measure them again at moments with music or effects."
+            ));
         }
         // Con offset fijo los comandos usan el medido: este ajuste podría contradecirlo.
         if verdict != Some(sweep::Kind::Fixed)
@@ -1509,28 +1575,52 @@ impl App {
             if f.residual < 5. && (f.r - 1.).abs() < 1e-5 {
                 ui.colored_label(
                     palette(ui).a,
-                    format!("Offset constante · residuo máximo {:.2} ms", f.residual),
+                    tf!(
+                        "Offset constante · residuo máximo {:.2} ms",
+                        "Constant offset · max residual {:.2} ms",
+                        f.residual
+                    ),
                 );
             } else if self.sub_mode() && captions::steady(&f, &self.points) {
                 ui.colored_label(
                     palette(ui).a,
-                    "Offset constante · los puntos difieren menos de 300 ms, lo normal entre subtítulos",
+                    t!(
+                        "Offset constante · los puntos difieren menos de 300 ms, lo normal entre subtítulos",
+                        "Constant offset · the points differ by less than 300 ms, normal between subtitles"
+                    ),
                 );
             } else {
                 let d = f.d_ms;
                 model = (d, Some(f.fraction()));
-                ui.colored_label(palette(ui).b,format!("Un offset fijo no basta · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · residuo máximo {:.2} ms · {}",f.r,d,f.ms_per_hour,f.residual,f.suggested_ratio.unwrap_or("razón estimada")));
+                let ratio = f.ratio();
+                ui.colored_label(palette(ui).b,tf!(
+                        "Un offset fijo no basta · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · residuo máximo {:.2} ms · {ratio}",
+                        "A fixed offset is not enough · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · max residual {:.2} ms · {ratio}",
+                        f.r,
+                        d,
+                        f.ms_per_hour,
+                        f.residual
+                    ));
             }
         } else if verdict.is_none() && !doubtful {
             ui.weak(
                 if self.slots.iter().any(|s| s.path.as_os_str().is_empty()) {
-                    "Abre A y B para medir"
+                    t!("Abre A y B para medir", "Open A and B to measure")
                 } else if self.points.len() == 1 {
-                    "Fija otro punto lejos del primero para comprobar el offset"
+                    t!(
+                        "Fija otro punto lejos del primero para comprobar el offset",
+                        "Add another point far from the first to check the offset"
+                    )
                 } else if self.sub_mode() {
-                    "Usa Auto-alinear para medir el offset"
+                    t!(
+                        "Usa Auto-alinear para medir el offset",
+                        "Use Auto-align to measure the offset"
+                    )
                 } else {
-                    "Usa Auto-alinear, o Medir toda la película para comprobarla entera"
+                    t!(
+                        "Usa Auto-alinear, o Medir toda la película para comprobarla entera",
+                        "Use Auto-align, or Measure whole movie to check all of it"
+                    )
                 },
             );
         }
@@ -1547,14 +1637,17 @@ impl App {
                 // Un resultado así no se distingue del azar: mejor no mover B.
                 Ok((_, c)) if c < crate::cuts::LOW => {
                     self.confidence = None;
-                    self.message = "Sin coincidencia clara: el offset no cambió. Prueba en un momento con música o efectos, o con más Rango".into();
+                    self.message = say!(
+                        "Sin coincidencia clara: el offset no cambió. Prueba en un momento con música o efectos, o con más Rango",
+                        "No clear match: offset unchanged. Try a moment with music or effects, or a larger Range"
+                    );
                 }
                 Ok((d, c)) => {
                     self.center = *t;
                     self.offset = crate::align::clean(d);
                     self.confidence = Some(c);
                 }
-                Err(e) => self.message = e.to_string(),
+                Err(e) => self.message = Say::of(|| format!("{e}")),
             }
             self.pending = None;
         }
@@ -1604,7 +1697,10 @@ impl App {
                         let gap = ui.spacing().item_spacing.x;
                         ui.add_space((ui.available_width() - 2. * 72. - gap) / 2.);
                         ui.add_enabled_ui(fps > 0., |ui| {
-                            for (label, dir) in [("« 1 fot.", -1.), ("1 fot. »", 1.)] {
+                            for (label, dir) in [
+                                (t!("« 1 fot.", "« 1 frame"), -1.),
+                                (t!("1 fot. »", "1 frame »"), 1.),
+                            ] {
                                 if fixed(ui, 72., Button::new(label)).clicked() {
                                     self.center += dir / fps;
                                     self.limit_pan();
@@ -1618,7 +1714,7 @@ impl App {
                     let available = self.slots[1].info.video.is_some();
                     ui.add_enabled(
                         available,
-                        Checkbox::new(&mut self.show_b, "Mostrar también B"),
+                        Checkbox::new(&mut self.show_b, t!("Mostrar también B", "Show B too")),
                     );
                     if available && self.show_b {
                         self.play.preview(
@@ -1691,7 +1787,8 @@ impl App {
                     self.reset();
                     self.slots[i].open(path, None);
                 } else {
-                    self.message = "Formato de archivo no admitido".into();
+                    self.message =
+                        say!("Formato de archivo no admitido", "Unsupported file format");
                 }
             }
             ui.ctx().request_repaint();
@@ -1769,6 +1866,7 @@ pub fn run(paths: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::{self, Lang};
     pub struct Text {
         pub text: String,
         pub rect: Rect,
@@ -1795,60 +1893,104 @@ mod tests {
         all
     }
     // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
-    const STILL: [&str; 44] = [
-        "A   Referencia",
-        "B   A alinear",
-        "Abrir…",
-        "Vista",
-        "Espectrograma",
-        "Onda",
-        "Transitorios",
-        "dB",
-        "Lineal",
-        "Superponer",
-        "Ver todo",
-        "Análisis inicial",
-        "45",
-        "Analizar vista",
-        "Analizar todo",
-        "Repetir tramo",
-        "3.0",
-        "Suena",
-        "Volumen",
-        "Deshacer",
-        "Rehacer",
-        "Offset B",
-        "−1 fot.",
-        "−100",
-        "−10",
-        "−1",
-        "+1",
-        "+10",
-        "+100",
-        "+1 fot.",
-        "23.976 fps",
-        "Centro A",
-        "Ventana",
-        "Rango ±",
-        "Auto-alinear",
-        "Fijar punto",
-        "Puntos de medición",
-        "Copiar offset",
-        "Crear MKV…",
-        "Video A",
-        "« 1 fot.",
-        "1 fot. »",
-        "Mostrar también B",
-        "GitHub",
+    const STILL: [[&str; 2]; 44] = [
+        ["A   Referencia", "A   Reference"],
+        ["B   A alinear", "B   To align"],
+        ["Abrir…", "Open…"],
+        ["Vista", "View"],
+        ["Espectrograma", "Spectrogram"],
+        ["Onda", "Waveform"],
+        ["Transitorios", "Transients"],
+        ["dB", "dB"],
+        ["Lineal", "Linear"],
+        ["Superponer", "Overlay"],
+        ["Ver todo", "View all"],
+        ["Análisis inicial", "Initial analysis"],
+        ["45", "45"],
+        ["Analizar vista", "Analyze view"],
+        ["Analizar todo", "Analyze all"],
+        ["Repetir tramo", "Loop section"],
+        ["3.0", "3.0"],
+        ["Suena", "Listen to"],
+        ["Volumen", "Volume"],
+        ["Deshacer", "Undo"],
+        ["Rehacer", "Redo"],
+        ["Offset B", "Offset B"],
+        ["−1 fot.", "−1 fr."],
+        ["−100", "−100"],
+        ["−10", "−10"],
+        ["−1", "−1"],
+        ["+1", "+1"],
+        ["+10", "+10"],
+        ["+100", "+100"],
+        ["+1 fot.", "+1 fr."],
+        ["23.976 fps", "23.976 fps"],
+        ["Centro A", "Center A"],
+        ["Ventana", "Window"],
+        ["Rango ±", "Range ±"],
+        ["Auto-alinear", "Auto-align"],
+        ["Fijar punto", "Add point"],
+        ["Puntos de medición", "Measured points"],
+        ["Copiar offset", "Copy offset"],
+        ["Crear MKV…", "Create MKV…"],
+        ["Video A", "Video A"],
+        ["« 1 fot.", "« 1 frame"],
+        ["1 fot. »", "1 frame »"],
+        ["Mostrar también B", "Show B too"],
+        ["GitHub", "GitHub"],
     ];
     // Lo único que cambia de texto con el tema: claro y oscuro.
-    const THEME: [&str; 2] = ["Modo oscuro", "Modo claro"];
+    const THEME: [[&str; 2]; 2] = [["Modo oscuro", "Dark mode"], ["Modo claro", "Light mode"]];
     const SCREENS: [(Vec2, bool); 4] = [
         (vec2(1540., 820.), false),
         (vec2(1540., 820.), true),
         (vec2(1100., 680.), false),
         (vec2(1100., 680.), true),
     ];
+    // Lo que se escribe igual en los dos idiomas. Los comandos, por su comienzo.
+    const SAME: [&str; 14] = [
+        "GitHub",
+        "Video A",
+        "Offset B",
+        "A",
+        "B",
+        "dB",
+        "ms",
+        "s",
+        "a.mkv",
+        "b.mkv",
+        "salida.mkv",
+        "TID 0",
+        "Audio 1 · A_AC3",
+        "No",
+    ];
+    const COMMANDS: [&str; 2] = ["mkvmerge …", "ffmpeg -"];
+    /// Dibuja lo mismo en los dos idiomas: nada con letras se repite y el inglés no se recorta
+    /// donde el español cabe.
+    pub fn translated(state: &str, draw: impl Fn() -> Vec<Text>) {
+        let [es, en] = Lang::ALL.map(|l| lang::with(l, &draw));
+        for t in &en {
+            let text = t.text.trim();
+            let number = text.trim_end_matches(" ms").trim_end_matches(" fps");
+            let known = SAME.contains(&text) || COMMANDS.iter().any(|c| text.starts_with(c));
+            assert!(
+                known
+                    || !number.contains(char::is_alphabetic)
+                    || es.iter().all(|e| e.text.trim() != text),
+                "{state}: «{text}» sale igual en los dos idiomas"
+            );
+        }
+        let lost = |all: &[Text]| {
+            let out = |t: &&Text| t.cut || t.rect.right() > t.clip.right() + 1.;
+            let lost = all.iter().filter(out).map(|t| t.text.clone());
+            lost.collect::<Vec<_>>()
+        };
+        let (es, en) = (lost(&es), lost(&en));
+        assert!(
+            en.len() <= es.len(),
+            "{state}: no cabe {en:?}, en español {es:?}"
+        );
+    }
     struct Silent;
     impl crate::playback::Backend for Silent {
         fn clock(&self) -> Result<(f64, bool)> {
@@ -1869,6 +2011,7 @@ mod tests {
     // Todo el audio ya leído, para que la prueba no llame a ffmpeg.
     pub fn opened(names: [&str; 2]) -> App {
         let mut app = App::default();
+        app.look.settings.lang = lang::current();
         app.play.factory = |_| Ok(Box::new(Silent));
         let block = Arc::new(Block {
             pcm: vec![0; 80000].into(),
@@ -1905,10 +2048,11 @@ mod tests {
         }
         all
     }
-    fn still(all: &[Text], size: Vec2, state: &str) -> Vec<(&'static str, Rect)> {
+    pub fn still(all: &[Text], size: Vec2, state: &str) -> Vec<(&'static str, Rect)> {
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         let mut found = vec![];
-        for name in STILL {
+        for names in STILL {
+            let name = names[lang::current() as usize];
             let count = found.len();
             for t in all.iter().filter(|t| t.text == name) {
                 assert!(!t.cut, "{state}: «{name}» cortado");
@@ -1918,12 +2062,14 @@ mod tests {
                     t.rect,
                     t.clip
                 );
-                found.push((name, t.rect));
+                found.push((names[0], t.rect));
             }
-            let want = if name == "Abrir…" { 2 } else { 1 };
+            let want = if names[0] == "Abrir…" { 2 } else { 1 };
             assert_eq!(found.len() - count, want, "{state}: «{name}»");
         }
-        let mut toggle = all.iter().filter(|t| THEME.contains(&t.text.as_str()));
+        let mut toggle = all
+            .iter()
+            .filter(|t| THEME.as_flattened().contains(&t.text.as_str()));
         let t = toggle.next().expect("falta el botón del tema");
         assert!(toggle.next().is_none() && !t.cut, "{state}");
         assert!(screen.contains_rect(t.rect) && t.clip.expand(1.).contains_rect(t.rect));
@@ -1937,15 +2083,14 @@ mod tests {
         }
         found
     }
-    #[test]
-    fn nada_se_mueve() {
-        type State = (&'static str, fn(&mut App));
+    type State = (&'static str, fn(&mut App));
+    fn states() -> [State; 24] {
         fn points(app: &mut App, n: usize) {
             app.points = (0..n)
                 .map(|i| (10. + 20. * i as f64, 500., Some(0.9)))
                 .collect();
         }
-        let states: [State; 24] = [
+        [
             ("offset negativo", |a| a.offset = -1350.),
             ("offset largo", |a| a.offset = 123456.789),
             ("offset muy largo", |a| a.offset = -300000.123),
@@ -1953,16 +2098,18 @@ mod tests {
             ("3 puntos", |a| points(a, 3)),
             ("12 puntos", |a| points(a, 12)),
             ("mensaje", |a| {
-                a.message = "Sin coincidencia clara ".repeat(20)
+                a.message = long(say!("Sin coincidencia clara ", "No clear match "), 20)
             }),
             ("dos mensajes", |a| {
-                a.message = "Sin coincidencia clara ".repeat(20);
-                a.play.error = "No se pudo reproducir ".repeat(20);
+                a.message = long(say!("Sin coincidencia clara ", "No clear match "), 20);
+                a.play.error = long(say!("No se pudo reproducir ", "Could not play "), 20);
             }),
             ("confianza", |a| a.confidence = Some(0.873)),
             ("recuperada", |a| {
-                a.recall.notice =
-                    Some("Se recuperó la medición anterior: -123456.79 ms y 12 puntos".into())
+                a.recall.notice = Some(say!(
+                    "Se recuperó la medición anterior: -123456.79 ms y 12 puntos",
+                    "Previous measurement restored: -123456.79 ms and 12 points"
+                ))
             }),
             ("onda", |a| a.view.mode = Mode::Wave),
             ("transitorios", |a| a.view.mode = Mode::Flux),
@@ -1976,16 +2123,16 @@ mod tests {
             ("vista amplia", |a| a.fit()),
             ("analizando", |a| {
                 a.slots[0].all = true;
-                a.slots[1].error = "ffmpeg falló: ".repeat(20);
+                a.slots[1].error = long(say!("ffmpeg falló: ", "ffmpeg failed: "), 20);
             }),
             ("falla al analizar", |a| {
                 a.slots[0].all = true;
-                a.slots[0].error = "ffmpeg falló: ".repeat(20);
+                a.slots[0].error = long(say!("ffmpeg falló: ", "ffmpeg failed: "), 20);
             }),
             ("no se pudo abrir", |a| {
                 a.slots[1] = Slot::default();
                 a.slots[1].path = "b.mkv".into();
-                a.slots[1].error = "No es un MKV ".repeat(30);
+                a.slots[1].error = long(say!("No es un MKV ", "Not an MKV "), 30);
             }),
             ("reproduciendo", |a| {
                 a.play.backend = Some(Box::new(Silent));
@@ -2001,7 +2148,7 @@ mod tests {
                 a.pending = Some((30., rx));
             }),
             ("cortes", |a| {
-                a.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia ".repeat(40)))
+                a.comparison.cuts = Some(long(say!("El offset cambia ", "The offset changes "), 40))
             }),
             ("historial", |a| {
                 a.history.commit(20.);
@@ -2011,7 +2158,19 @@ mod tests {
             ("subtítulo contra subtítulo", |a| {
                 a.slots.iter_mut().for_each(|s| s.sub = Some(0))
             }),
-        ];
+        ]
+    }
+    fn long(text: Say, n: usize) -> Say {
+        Say::of(|| text.repeat(n))
+    }
+    #[test]
+    fn nada_se_mueve() {
+        for lang in Lang::ALL {
+            lang::with(lang, nada_se_mueve_en);
+        }
+    }
+    fn nada_se_mueve_en() {
+        let states = states();
         for (size, dark) in SCREENS {
             let names = ["a.mkv", "b.mkv"];
             let opened = |names| {
@@ -2023,7 +2182,10 @@ mod tests {
             let all = draw(&mut app, size, None);
             let base = still(&all, size, "inicio");
             // Con el otro tema nada se mueve: solo cambia el texto del botón.
-            assert!(all.iter().any(|t| t.text == THEME[usize::from(dark)]));
+            assert!(
+                all.iter()
+                    .any(|t| t.text == THEME[usize::from(dark)][lang::current() as usize])
+            );
             app.look.settings.dark = !dark;
             let mut other = still(&draw(&mut app, size, None), size, "otro tema");
             let (here, there) = (base.last().unwrap().1, other.pop().unwrap().1);
@@ -2033,8 +2195,8 @@ mod tests {
                 let found = all.iter().find(|t| t.text == name);
                 found.unwrap_or_else(|| panic!("falta {name}")).rect
             };
-            let play = place(&all, "Reproducir").center();
-            let sweep = place(&all, "Medir toda la película").left();
+            let play = place(&all, t!("Reproducir", "Play")).center();
+            let sweep = place(&all, t!("Medir toda la película", "Measure whole movie")).left();
             for (state, change) in states {
                 let mut app = opened(names);
                 change(&mut app);
@@ -2042,21 +2204,24 @@ mod tests {
                 assert_eq!(still(&all, size, state), base, "{state} {size:?}");
                 // El estado simulado se tiene que estar viendo.
                 let shown = match state {
-                    "confianza" => "Confianza 87.3 %",
-                    "reproduciendo" => "Cargando…",
-                    "alineando" => "Alineando…",
-                    "analizando" => "Reintentar",
-                    "recuperada" => "Descartar",
+                    "confianza" => t!("Confianza 87.3 %", "Confidence 87.3%"),
+                    "reproduciendo" => t!("Cargando…", "Loading…"),
+                    "alineando" => t!("Alineando…", "Aligning…"),
+                    "analizando" => t!("Reintentar", "Retry"),
+                    "recuperada" => t!("Descartar", "Discard"),
                     "3 puntos" => "+500.000 ms",
-                    _ => "Vista",
+                    _ => t!("Vista", "View"),
                 };
                 place(&all, shown);
                 if state == "falla al analizar" {
-                    let (retry, cancel) = (place(&all, "Reintentar"), place(&all, "Cancelar"));
+                    let (retry, cancel) = (
+                        place(&all, t!("Reintentar", "Retry")),
+                        place(&all, t!("Cancelar", "Cancel")),
+                    );
                     assert!(retry.right() < cancel.left());
                 }
                 if app.play.backend.is_some() {
-                    let pause = place(&all, "Pausa").center();
+                    let pause = place(&all, t!("Pausa", "Pause")).center();
                     assert!((pause - play).length() < 1., "{state}");
                 }
             }
@@ -2064,10 +2229,16 @@ mod tests {
             let _job = sweep::tests::measuring(&mut app);
             let all = draw(&mut app, size, None);
             assert_eq!(still(&all, size, "midiendo"), base);
-            let bar = place(&all, "Midiendo la película · 0 puntos");
-            let cancel = place(&all, "Cancelar");
+            let bar = place(
+                &all,
+                t!(
+                    "Midiendo la película · 0 puntos",
+                    "Measuring movie · 0 points"
+                ),
+            );
+            let cancel = place(&all, t!("Cancelar", "Cancel"));
             assert!(bar.left() >= sweep - 8. && bar.left() < cancel.left());
-            assert!(cancel.right() < place(&all, "« 1 fot.").left());
+            assert!(cancel.right() < place(&all, t!("« 1 fot.", "« 1 frame")).left());
 
             // El puntero sobre los carriles, con y sin nada abierto.
             let mut app = opened(names);
@@ -2082,7 +2253,91 @@ mod tests {
         }
     }
     #[test]
+    fn todo_traducido() {
+        let names = ["a.mkv", "b.mkv"];
+        for size in [vec2(1100., 680.), vec2(1540., 820.)] {
+            for (state, change) in states() {
+                translated(state, || {
+                    let mut app = opened(names);
+                    change(&mut app);
+                    draw(&mut app, size, None)
+                });
+            }
+            translated("vacío", || {
+                let mut app = App::default();
+                app.look.settings.lang = lang::current();
+                draw(&mut app, size, None)
+            });
+            translated("midiendo", || {
+                let mut app = opened(names);
+                let _job = sweep::tests::measuring(&mut app);
+                draw(&mut app, size, None)
+            });
+            // Los veredictos según los puntos.
+            for points in [
+                &[(10., 500., 0.05), (90., 500., 0.05)][..],
+                &[(10., 500., 0.9), (290., 900., 0.05)],
+                &[(30., 928.8, 0.9), (150., 5843.9, 0.9), (270., 10758.9, 0.9)],
+                &[(20., 2000., 0.9), (280., 5000., 0.9)],
+                &[(10., 500., 0.9), (290., 600., 0.9)],
+            ] {
+                for subs in [false, true] {
+                    translated("veredicto", || {
+                        let mut app = opened(names);
+                        app.points = points.iter().map(|p| (p.0, p.1, Some(p.2))).collect();
+                        app.slots.iter_mut().for_each(|s| s.sub = subs.then_some(0));
+                        app.cuts.recover(&app.points, None);
+                        draw(&mut app, size, None)
+                    });
+                }
+            }
+        }
+    }
+    #[test]
+    fn la_fila_de_un_punto_cabe() {
+        for lang in Lang::ALL {
+            lang::with(lang, || {
+                let mut app = opened(["a.mkv", "b.mkv"]);
+                app.points = vec![(10., -300000.123, Some(1.))];
+                let all = draw(&mut app, vec2(1100., 680.), None);
+                for name in [
+                    "-300000.123 ms",
+                    t!("Confianza 100.0 %", "Confidence 100.0%"),
+                    t!("Ir a", "Go to"),
+                    t!("Borrar", "Delete"),
+                ] {
+                    let t = all.iter().find(|t| t.text == name).unwrap();
+                    assert!(t.clip.contains_rect(t.rect), "{name} {} {}", t.rect, t.clip);
+                }
+            });
+        }
+    }
+    // Con el panel de video en su ancho mínimo.
+    #[test]
+    fn el_pie_cabe_en_el_panel_angosto() {
+        for lang in Lang::ALL {
+            lang::with(lang, || {
+                let mut app = opened(["a.mkv", "b.mkv"]);
+                app.look.settings.lang = lang;
+                let all = draw(&mut app, vec2(1080., 680.), None);
+                let at = |name: &str| {
+                    let t = all.iter().find(|t| t.text == name).unwrap();
+                    assert!(!t.cut && t.clip.expand(1.).contains_rect(t.rect), "{name}");
+                    t.rect
+                };
+                let (choice, link) = (at(lang.name()), at("GitHub"));
+                assert!(choice.left() > 1080. - 220. && choice.right() + 30. < link.left());
+                assert!(at("Video A").right() < at(t!("Modo oscuro", "Dark mode")).left());
+            });
+        }
+    }
+    #[test]
     fn filas_alineadas_y_simetricas() {
+        for lang in Lang::ALL {
+            lang::with(lang, filas_alineadas_y_simetricas_en);
+        }
+    }
+    fn filas_alineadas_y_simetricas_en() {
         for (size, dark) in SCREENS {
             let long = "Una película con un nombre larguísimo ".repeat(6) + ".mkv";
             let mut app = opened(["a.mkv", &long]);
@@ -2096,7 +2351,7 @@ mod tests {
             let end = timestamp(300.);
             assert_eq!(left("a.mkv"), left(&long));
             assert!(all.iter().any(|t| t.text == long && t.cut));
-            for name in ["Abrir…", &track, &end] {
+            for name in [t!("Abrir…", "Open…"), &track, &end] {
                 let x = left(name);
                 assert_eq!((x.len(), x[0]), (2, x[1]), "{name}");
             }
@@ -2113,7 +2368,7 @@ mod tests {
             let value = value + half;
             // Y bajo la línea central de los carriles.
             assert!((value - app.lanes[0].center().x).abs() < 1.5, "{value}");
-            for name in ["1", "10", "100", "1 fot."] {
+            for name in ["1", "10", "100", t!("1 fot.", "1 fr.")] {
                 let (a, b) = (at(&format!("−{name}")), at(&format!("+{name}")));
                 assert!((a + b - 2. * value).abs() < 1.5, "{name} {a} {value} {b}");
             }
@@ -2121,7 +2376,7 @@ mod tests {
             // mismo margen: el del panel, de 8 px.
             let rect = |name: &str| all.iter().find(|t| t.text == name).unwrap().rect;
             let (title, link) = (rect("Video A"), rect("GitHub"));
-            let toggle = rect(THEME[usize::from(dark)]).center();
+            let toggle = rect(THEME[usize::from(dark)][lang::current() as usize]).center();
             assert!(
                 (toggle.y - title.center().y).abs() < 1.5,
                 "{toggle} {title}"

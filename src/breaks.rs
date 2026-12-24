@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     cuts::{self, Finder, Outcome},
-    lang::{Say, say, t},
+    lang::{Say, say, t, tf},
     memory::Point,
 };
 use captions::Job;
@@ -12,7 +12,7 @@ enum Found {
     Block(usize, usize, Arc<Block>, Box<Analysis>),
     Done(Outcome),
 }
-enum Verdict {
+pub(super) enum Verdict {
     Cuts(Say),
     Drift,
     Unclear(Say),
@@ -21,8 +21,12 @@ impl From<Outcome> for Verdict {
     fn from(o: Outcome) -> Self {
         match o {
             Outcome::Cuts(s, rough) => Self::Cuts(Say::of(|| {
-                let vague = t!(" (minuto aproximado)", " (approximate time)");
-                cuts::notice(&s) + if rough { vague } else { "" }
+                let about = if rough {
+                    t!(" (minuto aproximado)", " (approximate time)")
+                } else {
+                    ""
+                };
+                format!("{}{about}", cuts::notice(&s))
             })),
             Outcome::Drift => Self::Drift,
             Outcome::Unclear(s) => Self::Unclear(s),
@@ -65,10 +69,10 @@ impl Cuts {
         self.job.is_none() && self.verdict.is_none() && !self.paused
     }
     // Ya se midió toda la película: no hay nada más que buscar.
-    pub fn settle(&mut self, points: &[Point], outcome: Outcome) {
+    pub fn settle(&mut self, points: &[Point], verdict: Verdict) {
         *self = Self {
             points: points.to_vec(),
-            verdict: Some(outcome.into()),
+            verdict: Some(verdict),
             paused: true,
             ..Default::default()
         };
@@ -155,7 +159,7 @@ impl App {
                     }
                     // Un solo ffmpeg de análisis por archivo, igual que la vista.
                     let _turn = loop {
-                        anyhow::ensure!(!p.cancel.load(Relaxed), "Cancelado");
+                        anyhow::ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
                         match Reservation::take(path) {
                             Some(r) => break r,
                             None => thread::sleep(Duration::from_millis(10)),
@@ -181,12 +185,15 @@ impl App {
             let n = self.cuts.percent.load(Relaxed).min(100);
             ui.colored_label(
                 palette(ui).b,
-                "Los puntos no siguen una velocidad conocida. Buscando dónde cambia el offset…",
+                t!(
+                    "Los puntos no siguen una velocidad conocida. Buscando dónde cambia el offset…",
+                    "The points don't match a known speed. Finding where the offset changes…"
+                ),
             );
             let cancel = line(ui, |ui| {
                 let part = ProgressBar::new(n as f32 / 100.).animate(true);
-                bar(ui, part, 145., &format!("{n} %"));
-                ui.button("Cancelar").clicked()
+                bar(ui, part, 145., &tf!("{n} %", "{n}%"));
+                ui.button(t!("Cancelar", "Cancel")).clicked()
             });
             if cancel {
                 self.cuts.job = None;
@@ -200,15 +207,18 @@ impl App {
                 return true;
             }
             Some(Verdict::Drift) => return false,
-            Some(Verdict::Unclear(s)) => s,
+            Some(Verdict::Unclear(s)) => &**s,
             None if self.sub_mode() || !cuts::jumps(&self.points) => return false,
-            None => "Los puntos no siguen una velocidad conocida: puede haber un corte",
+            None => t!(
+                "Los puntos no siguen una velocidad conocida: puede haber un corte",
+                "The points don't match a known speed: there may be a cut"
+            ),
         };
         ui.colored_label(palette(ui).b, text);
         let again = !self.sub_mode()
             && self.ready()
             && !self.sweep.busy()
-            && ui.button("Buscar el corte").clicked();
+            && ui.button(t!("Buscar el corte", "Find the cut")).clicked();
         if again {
             self.cuts.verdict = None;
             self.start_cuts();

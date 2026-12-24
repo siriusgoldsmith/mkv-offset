@@ -1,6 +1,10 @@
 //! Decide si lo medido basta para crear el MKV: qué lo impide, qué hay que confirmar.
 use super::Sync;
-use crate::{align::Fit, cuts};
+use crate::{
+    align::Fit,
+    cuts,
+    lang::{Say, say},
+};
 
 /// Menos que esto no se nota al ver la película.
 const SLACK: f64 = 40.;
@@ -32,10 +36,10 @@ pub struct Measured<'a> {
 #[derive(Debug)]
 pub struct Verdict {
     pub sync: Sync,
-    pub block: Option<String>,
+    pub block: Option<Say>,
     /// Hay que confirmarlas antes de crear.
-    pub doubts: Vec<String>,
-    pub note: Option<&'static str>,
+    pub doubts: Vec<Say>,
+    pub note: Option<Say>,
 }
 /// Confianza por debajo de la cual una medición no se da por buena.
 pub fn low(subs: bool) -> f64 {
@@ -51,37 +55,51 @@ pub fn judge(m: &Measured) -> Verdict {
         doubts: vec![],
         note: None,
     };
-    let block = |v: Verdict, text: String| Verdict {
+    let block = |v: Verdict, text: Say| Verdict {
         block: Some(text),
         ..v
     };
     if m.cuts {
         return block(
             v,
-            "Con cortes no se puede crear: un solo offset dejaría una parte mal sincronizada."
-                .into(),
+            say!(
+                "Con cortes no se puede crear: un solo offset dejaría una parte mal sincronizada.",
+                "Can't create with cuts: a single offset would leave part of it out of sync."
+            ),
         );
     }
     if m.measuring {
         return block(
             v,
-            "Se está midiendo toda la película. Espera el resultado.".into(),
+            say!(
+                "Se está midiendo toda la película. Espera el resultado.",
+                "Measuring the whole movie. Wait for the result."
+            ),
         );
     }
     if m.searching {
         return block(
             v,
-            "Se está buscando dónde cambia el offset. Espera el resultado.".into(),
+            say!(
+                "Se está buscando dónde cambia el offset. Espera el resultado.",
+                "Finding where the offset changes. Wait for the result."
+            ),
         );
     }
     if !m.subs && !m.drift && cuts::jumps(m.points) {
-        return block(v, "Los puntos medidos no coinciden: puede haber un corte. Busca el corte o borra los puntos equivocados.".into());
+        return block(
+            v,
+            say!(
+                "Los puntos medidos no coinciden: puede haber un corte. Busca el corte o borra los puntos equivocados.",
+                "The measured points don't agree: there may be a cut. Find the cut or delete the wrong points."
+            ),
+        );
     }
     if m.unsure {
-        v.doubts.push(
-            "La medición de toda la película no es segura: compruébala a oído en varias partes."
-                .into(),
-        );
+        v.doubts.push(say!(
+            "La medición de toda la película no es segura: compruébala a oído en varias partes.",
+            "The whole-movie measurement is not certain: check it by ear in several places."
+        ));
     }
     if let Some(f) = m.fit
         && !m.steady
@@ -89,8 +107,10 @@ pub fn judge(m: &Measured) -> Verdict {
     {
         let limit = low(m.subs);
         if m.points.iter().all(|p| p.2.is_some_and(|c| c < limit)) {
-            v.doubts
-                .push("Los puntos medidos tienen poca confianza.".into());
+            v.doubts.push(say!(
+                "Los puntos medidos tienen poca confianza.",
+                "The measured points have low confidence."
+            ));
         }
         // Lo que se correría el audio en los extremos si se usara un solo offset.
         let error = [0., m.duration]
@@ -98,7 +118,10 @@ pub fn judge(m: &Measured) -> Verdict {
             .into_iter()
             .fold(f.residual, f64::max);
         if error < SLACK {
-            v.doubts.push(format!("Los puntos medidos difieren un poco: en los extremos puede quedar hasta {error:.0} ms corrido."));
+            v.doubts.push(say!(
+"Los puntos medidos difieren un poco: en los extremos puede quedar hasta {error:.0} ms corrido.",
+"The measured points differ slightly: the start or end may be off by up to {error:.0} ms."
+));
             return v;
         }
         // Una diferencia menor que el error de medir no demuestra otra velocidad.
@@ -107,7 +130,10 @@ pub fn judge(m: &Measured) -> Verdict {
             .iter()
             .fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.1), h.max(p.1)));
         if hi - lo < if m.subs { 300. } else { 20. } {
-            v.doubts.push("Los puntos medidos difieren un poco y están muy cerca entre sí para saber si B va a otra velocidad. Fija otro punto lejos de ellos.".into());
+            v.doubts.push(say!(
+"Los puntos medidos difieren un poco y están muy cerca entre sí para saber si B va a otra velocidad. Fija otro punto lejos de ellos.",
+"The measured points differ slightly and are too close together to tell if B runs at a different speed. Add another point far from them."
+));
             return v;
         }
         let (o, p) = f.fraction();
@@ -121,14 +147,23 @@ pub fn judge(m: &Measured) -> Verdict {
         let d = rest.iter().sum::<f64>() / rest.len().max(1) as f64;
         let residual = rest.iter().map(|x| (x - d).abs()).fold(0., f64::max);
         if residual >= if m.subs { 300. } else { SLACK } || m.subs && f.suggested_ratio.is_none() {
-            return block(v, "Los puntos medidos no siguen una velocidad conocida: puede haber un corte. Mide de nuevo o borra los puntos equivocados.".into());
+            return block(
+                v,
+                say!(
+                    "Los puntos medidos no siguen una velocidad conocida: puede haber un corte. Mide de nuevo o borra los puntos equivocados.",
+                    "The measured points don't match a known speed: there may be a cut. Measure again or delete the wrong points."
+                ),
+            );
         }
         v.sync = Sync {
             ms: d.round() as i64,
             ratio: Some((o, p)),
         };
         if f.suggested_ratio.is_none() {
-            v.doubts.push("La diferencia de velocidad no es de las conocidas: se estimó a partir de tus puntos.".into());
+            v.doubts.push(say!(
+"La diferencia de velocidad no es de las conocidas: se estimó a partir de tus puntos.",
+"The speed difference is not a known one: it was estimated from your points."
+));
         }
         return v;
     }
@@ -140,34 +175,47 @@ pub fn judge(m: &Measured) -> Verdict {
     let agrees = good.any(|p| (p.1 - m.offset).abs() < near);
     if !agrees {
         if let Some(c) = m.confidence.filter(|_| m.weak) {
-            v.doubts.push(format!(
+            v.doubts.push(say!(
                 "La medición tiene poca confianza ({:.1} %): el offset puede estar equivocado.",
+                "The measurement has low confidence ({:.1}%): the offset may be wrong.",
                 c * 100.
             ));
         } else if some {
-            v.doubts.push(format!(
+            v.doubts.push(say!(
                 "El offset actual ({:+.0} ms) no coincide con los puntos que fijaste.",
+                "The current offset ({:+.0} ms) doesn't match the points you added.",
                 m.offset
             ));
         } else if m.confidence.is_none() && !m.points.is_empty() {
-            v.doubts
-                .push("Los puntos medidos tienen poca confianza.".into());
+            v.doubts.push(say!(
+                "Los puntos medidos tienen poca confianza.",
+                "The measured points have low confidence."
+            ));
         } else if m.confidence.is_none() && m.offset == 0. {
-            v.doubts
-                .push("No hay ninguna medición: B se agregaría sin moverla.".into());
+            v.doubts.push(say!(
+                "No hay ninguna medición: B se agregaría sin moverla.",
+                "Nothing has been measured: B would be added without moving it."
+            ));
         } else if m.confidence.is_none() {
-            v.doubts.push("Este offset se ajustó a mano o se recuperó de otro día: no se sabe cuánta confianza tiene. Compruébalo a oído o con Auto-alinear.".into());
+            v.doubts.push(say!(
+"Este offset se ajustó a mano o se recuperó de otro día: no se sabe cuánta confianza tiene. Compruébalo a oído o con Auto-alinear.",
+"This offset was set by hand or restored from an earlier session: its confidence is unknown. Check it by ear or with Auto-align."
+));
         }
     }
     if m.fit.is_none() && !m.whole {
         if let [Some(a), Some(b)] = m.fps
             && let Some(q) = speed(a, b)
         {
-            v.doubts.push(format!("A va a {a:.3} fotogramas por segundo y B a {b:.3}: pueden tener velocidad distinta ({q}). Fija dos puntos separados para comprobarlo."));
+            v.doubts.push(say!(
+"A va a {a:.3} fotogramas por segundo y B a {b:.3}: pueden tener velocidad distinta ({q}). Fija dos puntos separados para comprobarlo.",
+"A runs at {a:.3} frames per second and B at {b:.3}: their speeds may differ ({q}). Add two points far apart to check."
+));
         } else if v.doubts.is_empty() {
-            v.note = Some(
+            v.note = Some(say!(
                 "Medido en un solo lugar. Para descartar cortes o velocidad distinta, fija otro punto lejos de este.",
-            );
+                "Measured in one place only. To rule out cuts or a different speed, add another point far from this one."
+            ));
         }
     }
     v

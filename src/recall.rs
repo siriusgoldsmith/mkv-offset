@@ -1,7 +1,7 @@
 // Recuperar y guardar la medición del par abierto.
 use super::*;
 use crate::{
-    lang::Say,
+    lang::{Say, say, t},
     memory::{Entry, Ident, Store},
 };
 
@@ -13,7 +13,7 @@ pub(super) struct Recall {
     files: Option<[Ident; 2]>,
     search: Option<Receiver<Option<Entry>>>,
     saved: Option<Entry>,
-    pub notice: Option<String>,
+    pub notice: Option<Say>,
     // Para que deshacer un Descartar devuelva también los puntos.
     discarded: Option<Entry>,
 }
@@ -140,12 +140,13 @@ impl App {
         self.confidence = None;
         self.put_back(e.points.clone(), e.cuts.clone(), e.film.clone());
         let n = match e.points.len() {
-            0 => String::new(),
-            1 => " y 1 punto".into(),
-            n => format!(" y {n} puntos"),
+            0 => Say::default(),
+            1 => say!(" y 1 punto", " and 1 point"),
+            n => say!(" y {n} puntos", " and {n} points"),
         };
-        self.recall.notice = Some(format!(
+        self.recall.notice = Some(say!(
             "Se recuperó la medición anterior: {:+.2} ms{n}",
+            "Previous measurement restored: {:+.2} ms{n}",
             e.offset
         ));
         self.recall.saved = Some(e);
@@ -158,16 +159,22 @@ impl App {
         let [mut hide, mut discard] = [false; 2];
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             hide = ui
-                .small_button("Ocultar")
-                .on_hover_text("Conserva la medición y quita este aviso")
+                .small_button(t!("Ocultar", "Hide"))
+                .on_hover_text(t!(
+                    "Conserva la medición y quita este aviso",
+                    "Keeps the measurement and hides this notice"
+                ))
                 .clicked();
             discard = ui
-                .small_button("Descartar")
-                .on_hover_text("Vuelve a 0 ms sin puntos y borra lo guardado de este par")
+                .small_button(t!("Descartar", "Discard"))
+                .on_hover_text(t!(
+                    "Vuelve a 0 ms sin puntos y borra lo guardado de este par",
+                    "Goes back to 0 ms with no points and deletes what was saved for this pair"
+                ))
                 .clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let color = palette(ui).a;
-                brief(ui, RichText::new(text).color(color))
+                brief(ui, RichText::new(&**text).color(color))
             });
         });
         if hide {
@@ -312,7 +319,7 @@ mod tests {
             kind: crate::memory::Kind::Fixed,
             sure: false,
             offset: Some(500.),
-            text: Say::of(|| "Parece offset fijo".into()),
+            text: say!("Parece offset fijo", "Looks like a fixed offset"),
         };
         {
             let mut app = open(&dir);
@@ -341,7 +348,7 @@ mod tests {
         app.slots[1].sub = Some(1);
         app.slots[0].sub = Some(0);
         app.offset = -300.;
-        app.comparison.cuts = Some(Say::of(|| "El offset cambia: …".into()));
+        app.comparison.cuts = Some(say!("El offset cambia: …", "The offset changes: …"));
         app.sync_memory(true);
         drop(app);
         let mut app = open(&dir);
