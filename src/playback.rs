@@ -1156,7 +1156,9 @@ mod tests {
         let begin = std::time::Instant::now();
         loop {
             out.repeat(&l, files)?;
-            if !out.clock()?.1 {
+            // Unos audífonos Bluetooth empiezan a sonar 0,2 s después de recibir el audio.
+            let (t, loading) = out.clock()?;
+            if !loading && t > 149.51 {
                 break;
             }
             ensure!(begin.elapsed().as_secs() < 10, "no empezó a sonar");
