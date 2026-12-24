@@ -2,10 +2,24 @@ mkv-offset (portable)
 
 Copia esta carpeta completa a cualquier Windows 10/11 de 64 bits y abre mkv-offset.exe.
 No necesita instalar nada: usa el ffmpeg.exe y ffprobe.exe de esta misma carpeta
-(si los quitas, los busca en el PATH).
+(si los quitas, los busca en el PATH). Solo "Crear MKV..." necesita además mkvmerge:
+instala MKVToolNix o deja mkvmerge.exe en esta carpeta.
 
 Uso:  mkv-offset.exe "remux.mkv" "otro.mkv"   (o arrastra los archivos a la ventana)
-Medición sin ventana:
+
+Medir toda la película: un botón que mide 10 puntos y dice si el offset es fijo, si B va
+a otra velocidad o si hay cortes, con el offset de cada parte. Ctrl+Z lo deshace.
+      mkv-offset.exe measure-all A.mkv 0 B.mkv 0
+
+Doblajes: Auto-alinear también sirve entre idiomas distintos, porque compara la música y
+los efectos. Si no hay coincidencia clara, avisa y no mueve B.
+
+Crear MKV...: guarda un archivo nuevo con todo lo de A y las pistas que elijas de B, ya
+sincronizadas. A y B no se tocan y nunca se reemplaza un archivo que ya exista. Con cortes
+no se puede crear; si B va a otra velocidad, solo agrega subtítulos.
+      mkv-offset.exe remux A.mkv B.mkv --offset 2500 --tracks a:0,s:1 -o salida.mkv
+
+Medición sin ventana en un punto:
       mkv-offset.exe measure A.mkv 0 B.mkv 0 --at 600 --at 3600 [--window 60] [--range 10]
 
 Subtítulos: B puede ser un subtítulo del MKV (elígelo en el selector de B) o un archivo
