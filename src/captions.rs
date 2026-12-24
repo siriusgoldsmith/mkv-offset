@@ -210,19 +210,20 @@ impl Slot {
         } else {
             ui.available_width()
         };
-        let combo = |ui: &mut Ui, salt: &str, text: &str, add: &mut dyn FnMut(&mut Ui)| {
-            cell(ui, width, |ui| {
-                ComboBox::from_id_salt((salt, i))
-                    .selected_text(text)
-                    .width(width)
-                    .truncate()
-                    .show_ui(ui, add)
-                    .response
-                    .on_hover_text(text)
-            });
-        };
+        let combo =
+            |ui: &mut Ui, salt: &str, text: &str, tip: &str, add: &mut dyn FnMut(&mut Ui)| {
+                cell(ui, width, |ui| {
+                    ComboBox::from_id_salt((salt, i))
+                        .selected_text(text)
+                        .width(width)
+                        .truncate()
+                        .show_ui(ui, add)
+                        .response
+                        .on_hover_text(tip)
+                });
+            };
         if let Some(text) = selected {
-            combo(ui, "pista", &text, &mut |ui| {
+            combo(ui, "pista", &text, &text, &mut |ui| {
                 if mixed && !self.info.tracks.is_empty() {
                     ui.strong("Audio");
                 }
@@ -249,7 +250,8 @@ impl Slot {
         if both {
             let voice = "Audio de A (voz)";
             let now = sub.map_or_else(|| voice.to_owned(), |k| sub_label(&self.info.subs[k]));
-            combo(ui, "comparar", &format!("Comparar con: {now}"), &mut |ui| {
+            let tip = format!("Comparar con: {now}");
+            combo(ui, "comparar", &format!("con {now}"), &tip, &mut |ui| {
                 ui.add_enabled_ui(!self.info.tracks.is_empty(), |ui| {
                     ui.selectable_value(&mut sub, None, voice);
                 });

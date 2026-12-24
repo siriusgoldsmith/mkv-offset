@@ -297,7 +297,7 @@ impl App {
             let mut open = true;
             // Anclada al centro, saltaría si cambiara de alto: mide siempre lo mismo.
             let screen = ui.ctx().content_rect();
-            let size = vec2(680., 440.).min(screen.size() - vec2(40., 80.));
+            let size = vec2(694., 440.).min(screen.size() - vec2(40., 80.));
             Window::new("Crear MKV")
                 .id(Id::unique("ventana crear mkv"))
                 .open(&mut open)
@@ -306,7 +306,9 @@ impl App {
                 .pivot(Align2::CENTER_CENTER)
                 .default_pos(screen.center())
                 .show(ui.ctx(), |ui| {
-                    column(ui, size, |ui| match &state {
+                    // El ancho que da la ventana, o la barra del título queda más corta.
+                    let inside = vec2(ui.available_width(), size.y);
+                    column(ui, inside, |ui| match &state {
                         Some(state) => self.outcome(ui, state),
                         None => self.form(ui, &verdict),
                     })

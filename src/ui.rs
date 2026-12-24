@@ -2040,10 +2040,14 @@ mod tests {
                 let t = all.iter().find(|t| t.text == name).unwrap();
                 t.rect.center().x
             };
-            // El número y « ms» se dibujan aparte.
-            let value = (left("0")[0] + left(" ms")[0]) / 2.;
+            // El número y « ms» se dibujan aparte. El otro 0 es el botón que lo borra.
+            let zeros = left("0");
+            assert_eq!(zeros.len(), 2);
+            let value = (zeros[1] + left(" ms")[0]) / 2.;
             let half = all.iter().find(|t| t.text == " ms").unwrap().rect.width() / 2.;
             let value = value + half;
+            // Y bajo la línea central de los carriles.
+            assert!((value - app.lanes[0].center().x).abs() < 1.5, "{value}");
             for name in ["1", "10", "100", "1 fot."] {
                 let (a, b) = (at(&format!("−{name}")), at(&format!("+{name}")));
                 assert!((a + b - 2. * value).abs() < 1.5, "{name} {a} {value} {b}");
