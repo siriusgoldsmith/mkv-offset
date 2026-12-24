@@ -1,6 +1,6 @@
 //! Busca dónde cambia el offset de audio entre puntos ya medidos (versiones con cortes).
 use crate::{
-    align::{auto_align, drift_fit, needed},
+    align::{auto_align, drift_fit, flatten, needed},
     decode::{Audio, Progress},
     subs::Segment,
 };
@@ -11,12 +11,14 @@ type Point = (f64, f64, Option<f64>);
 /// Menos de un fotograma no se trata como corte.
 const JUMP: f64 = 40.;
 const NEAR: f64 = JUMP / 2.;
-/// Por debajo de esto un punto no cuenta ni a favor ni en contra. Medido en 8 pares reales:
-/// mismo idioma ≥ 0,59, películas distintas ≤ 0,013, doblajes distintos 0,004–0,28.
-const LOW: f64 = 0.12;
+/// Por debajo de esto un punto no cuenta ni a favor ni en contra. Medido con películas reales:
+/// mismo idioma ≥ 0,55; películas distintas ≤ 0,013; doblajes, 296 de 300 puntos por encima.
+pub const LOW: f64 = 0.12;
 const WINDOW: f64 = 30.;
 /// Cuando el tramo dudoso es así de corto se compara segundo a segundo.
 const FINE: f64 = 20.;
+/// Con más segundos de duda el minuto se da como aproximado.
+const VAGUE: f64 = 1.5;
 
 fn reliable(points: &[Point]) -> Vec<Point> {
     points
@@ -78,6 +80,8 @@ enum Stop {
     Drift,
     Unclear(f64),
 }
+/// Muestra según su posición en la pista.
+type Signal<'a> = &'a dyn Fn(i64) -> f64;
 type Found = Result<std::result::Result<(), Stop>>;
 fn steps(span: f64) -> f64 {
     (span / FINE).max(1.).log2().ceil() + 1.
@@ -269,7 +273,10 @@ impl<'a> Finder<'a> {
         );
         let middle = (lo.0 + hi.0) / 2.;
         let t = match self.locate(area, lo.1, hi.1)? {
-            Some(t) => t,
+            Some((t, sure)) => {
+                self.rough |= !sure;
+                t
+            }
             None if hi.0 - lo.0 > FINE => return Ok(Err(Stop::Unclear(middle))),
             None => {
                 self.rough = true;
@@ -280,19 +287,67 @@ impl<'a> Finder<'a> {
         Ok(Ok(()))
     }
     // Con los dos offsets sabidos, el corte es donde deja de calzar uno y empieza el otro.
-    fn locate(&mut self, (lo, hi): (f64, f64), before: f64, after: f64) -> Result<Option<f64>> {
+    // `false` = minuto aproximado.
+    fn locate(
+        &mut self,
+        (lo, hi): (f64, f64),
+        before: f64,
+        after: f64,
+    ) -> Result<Option<(f64, bool)>> {
         self.tick()?;
-        const HOP: f64 = 0.25;
-        (self.load)(0, &mut self.audio[0], (lo - 1., hi + 1.))?;
-        for d in [before, after] {
-            let s = d / 1000.;
-            (self.load)(1, &mut self.audio[1], (lo - s - 1., hi - s + 1.))?;
+        let shifts = [before / 1000., after / 1000.];
+        let a = (lo - 1., hi + 1.);
+        let b = shifts.map(|s| (lo - s - 1., hi - s + 1.));
+        (self.load)(0, &mut self.audio[0], a)?;
+        for b in b {
+            (self.load)(1, &mut self.audio[1], b)?;
         }
+        let [x, y] = &self.audio;
+        let raw = |x: &Audio, i: i64| {
+            usize::try_from(i)
+                .ok()
+                .and_then(|i| x.pcm(i))
+                .unwrap_or_default() as f64
+        };
+        let (ra, rb) = (|i| raw(x, i), |i| raw(y, i));
+        let first = self.boundary((lo, hi), shifts, 0.05, &ra, [&rb, &rb]);
+        if first.is_some_and(|x| x.1) {
+            return Ok(first);
+        }
+        // Entre doblajes la voz lo tapa: lo mismo con el espectro y el nivel igualados.
+        let flat = |x: &Audio, (l, h): (f64, f64)| {
+            let at = |t: f64| ((t - x.start) * 8000.).round().clamp(0., x.len as f64) as usize;
+            let part: Vec<_> = (at(l)..at(h)).map(|i| raw(x, i as i64) as f32).collect();
+            (at(l) as i64, flatten(&part))
+        };
+        // Por 100 para que el umbral de silencio de `likeness` siga valiendo.
+        let get = |(first, x): &(i64, Vec<f32>), i: i64| {
+            usize::try_from(i - first)
+                .ok()
+                .and_then(|i| x.get(i))
+                .map_or(0., |v| *v as f64 * 100.)
+        };
+        let fa = flat(x, a);
+        let [fb, fc] = b.map(|b| flat(y, b));
+        let b: [Signal; 2] = [&|i| get(&fb, i), &|i| get(&fc, i)];
+        let second = self.boundary((lo, hi), shifts, 0.02, &|i| get(&fa, i), b);
+        Ok(second.filter(|x| x.1).or(first).or(second))
+    }
+    // `gap` = cuánto debe ganar, de media, cada offset en su lado.
+    fn boundary(
+        &self,
+        (lo, hi): (f64, f64),
+        shifts: [f64; 2],
+        gap: f64,
+        a: Signal,
+        b: [Signal; 2],
+    ) -> Option<(f64, bool)> {
+        const HOP: f64 = 0.25;
         let n = ((hi - lo) / HOP) as usize;
         let score: Vec<[f64; 2]> = (0..n)
             .map(|i| {
                 let t = lo + (i as f64 + 0.5) * HOP;
-                [before, after].map(|d| self.likeness(t, d / 1000.))
+                [0, 1].map(|j| self.likeness(t, shifts[j], a, b[j]))
             })
             .collect();
         let mut sum = 0.;
@@ -304,27 +359,26 @@ impl<'a> Finder<'a> {
             .collect();
         let top = sums.iter().copied().fold(f64::MIN, f64::max);
         // Si A trae material de más, nada calza ahí: quedarse con el comienzo del hueco.
-        let k = sums.iter().position(|v| *v >= top - 0.4).unwrap_or(0);
+        let near = |v: &f64| *v >= top - 8. * gap;
+        let k = sums.iter().position(near).unwrap_or(0);
+        // El otro extremo menos lo que le falta a B debe dar el mismo comienzo.
+        let end = sums.iter().rposition(near).unwrap_or(n) as f64;
+        let other = end - (shifts[1] - shifts[0]).max(0.) / HOP;
         let mean =
             |s: &[[f64; 2]], j: usize| s.iter().map(|x| x[j]).sum::<f64>() / s.len().max(1) as f64;
         let (x, y) = score.split_at(k);
-        let clear = (x.is_empty() || mean(x, 0) > mean(x, 1) + 0.05)
-            && (y.is_empty() || mean(y, 1) > mean(y, 0) + 0.05);
-        Ok(clear.then_some(lo + k as f64 * HOP))
+        let clear = (x.is_empty() || mean(x, 0) > mean(x, 1) + gap)
+            && (y.is_empty() || mean(y, 1) > mean(y, 0) + gap);
+        let sure = (k as f64 - other).abs() * HOP <= VAGUE;
+        let t = lo + (k as f64 + other) / 2. * HOP;
+        clear.then_some((t.clamp(lo, hi), sure))
     }
     // Correlación de 1 s alrededor de t, tolerando ±1 ms.
-    fn likeness(&self, t: f64, offset: f64) -> f64 {
-        let [a, b] = &self.audio;
+    fn likeness(&self, t: f64, offset: f64, a: Signal, b: Signal) -> f64 {
         let index = |x: &Audio, t: f64| ((t - 0.5 - x.start) * 8000.).round() as i64;
-        let get = |x: &Audio, i: i64| {
-            usize::try_from(i)
-                .ok()
-                .and_then(|i| x.pcm(i))
-                .unwrap_or_default() as f64
-        };
-        let (i, j) = (index(a, t), index(b, t - offset));
-        let x: Vec<f64> = (0..8000).map(|k| get(a, i + k)).collect();
-        let y: Vec<f64> = (-8..8008).map(|k| get(b, j + k)).collect();
+        let (i, j) = (index(&self.audio[0], t), index(&self.audio[1], t - offset));
+        let x: Vec<f64> = (0..8000).map(|k| a(i + k)).collect();
+        let y: Vec<f64> = (-8..8008).map(|k| b(j + k)).collect();
         let e = x.iter().map(|v| v * v).sum::<f64>();
         let f = y.iter().map(|v| v * v).sum::<f64>();
         if e < 8000. || f < 8000. {
@@ -441,6 +495,20 @@ mod tests {
             notice(&s)
                 .contains("+2000 ms hasta 00:03:20, +5000 ms hasta 00:06:41, +4000 ms después")
         );
+    }
+    #[test]
+    fn cut_between_dubs() {
+        use crate::align::tests::{dub, effects};
+        // A trae 2 s de más en 41 s.
+        let fx = effects(80., 1);
+        let short = [&fx[..41 * 8000], &fx[43 * 8000..]].concat();
+        let (a, b) = (dub(&fx, 2, 4., 500.), dub(&short, 3, 4., 300.));
+        let (out, _) = search(&a, &b, &[(20., 0., Some(0.9)), (62., 2000., Some(0.9))]);
+        let Outcome::Cuts(s, false) = out else {
+            panic!("{out:?}")
+        };
+        println!("{s:?}");
+        assert!(s.len() == 2 && (s[0].to - 41.).abs() <= 1.5, "{s:?}");
     }
     #[test]
     fn unknown_drift_is_not_a_cut() {

@@ -1278,7 +1278,7 @@ impl App {
             crate::cuts::fitted(&self.points)
         };
         if fitted.len() < self.points.len() {
-            ui.small("Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo, mejor entre pistas del mismo idioma.");
+            ui.small("Los puntos con confianza menor que 12 % difieren y no se usan: mídelos de nuevo en momentos con música o efectos.");
         }
         if let Some(f) = drift_fit(&fitted) {
             if f.residual < 5. && (f.r - 1.).abs() < 1e-5 {
@@ -1340,6 +1340,11 @@ impl eframe::App for App {
             && let Ok(result) = rx.try_recv()
         {
             match result {
+                // Un resultado así no se distingue del azar: mejor no mover B.
+                Ok((_, c)) if c < crate::cuts::LOW => {
+                    self.confidence = None;
+                    self.message = "Sin coincidencia clara: el offset no cambió. Prueba en un momento con música o efectos, o con más Rango".into();
+                }
                 Ok((d, c)) => {
                     self.center = *t;
                     self.offset = d;
