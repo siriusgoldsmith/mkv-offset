@@ -241,7 +241,7 @@ impl App {
         let (mut offset, mut fixed) = (self.offset, None);
         let (kind, outcome) = match report.verdict {
             Verdict::Fixed(d) => {
-                offset = d;
+                offset = crate::align::clean(d);
                 fixed = Some(d);
                 self.confidence = None;
                 (Kind::Fixed, None)

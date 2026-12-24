@@ -54,6 +54,10 @@ pub(super) fn brief(ui: &mut Ui, text: impl Into<WidgetText>) -> Response {
 /// Barra de avance con el texto recortado a su ancho.
 pub(super) fn bar(ui: &mut Ui, bar: ProgressBar, width: f32, text: &str) -> Response {
     let r = ui.add(bar.desired_width(width));
+    // El fondo de la barra casi no se distingue del de la ventana.
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter()
+        .rect_stroke(r.rect, r.rect.height() / 2., edge, StrokeKind::Inside);
     let wrap = Some(TextWrapMode::Truncate);
     let g = WidgetText::from(text).into_galley(ui, wrap, width - 12., TextStyle::Body);
     let pos = r.rect.center() - g.size() / 2.;

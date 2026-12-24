@@ -166,7 +166,10 @@ impl Report {
             }
         };
         match &self.verdict {
-            Verdict::Fixed(d) => format!("{}: {d:+.2} ms. {count}", seems("Offset fijo")),
+            Verdict::Fixed(d) => {
+                let d = crate::align::clean(*d);
+                format!("{}: {d:+.2} ms. {count}", seems("Offset fijo"))
+            }
             Verdict::Speed(f) => format!(
                 "{}: un solo offset no sirve. Usa t_A = t_B × {:.8} {:+.2} ms ({}). {count}",
                 seems("Velocidad distinta"),
@@ -774,6 +777,9 @@ mod tests {
     }
     #[test]
     fn offset_fijo_aunque_sea_grande() {
+        let mut r = Report::unclear(10, vec![], String::new());
+        r.verdict = Verdict::Fixed(-0.0004);
+        assert!(r.text().contains("offset fijo: +0.00 ms"), "{}", r.text());
         // Mucho más allá del rango inicial, y con tres minutos en silencio.
         let mut a = noise(700, 42);
         a[250 * 8000..450 * 8000].fill(0);

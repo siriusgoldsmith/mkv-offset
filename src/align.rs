@@ -438,6 +438,10 @@ pub fn needed(center: f64, window: f64, range: f64, offset: f64) -> [(f64, f64);
         (center - offset - b, center - offset + b),
     ]
 }
+/// Un cero medido trae ruido de microsegundos: sin esto se lee «-0.00 ms, adelantar B».
+pub fn clean(d: f64) -> f64 {
+    if d.abs() < 0.005 { 0. } else { d }
+}
 pub fn auto_align(
     a: &Audio,
     b: &Audio,

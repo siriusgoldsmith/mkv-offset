@@ -1538,7 +1538,7 @@ impl App {
                 }
                 Ok((d, c)) => {
                     self.center = *t;
-                    self.offset = d;
+                    self.offset = crate::align::clean(d);
                     self.confidence = Some(c);
                 }
                 Err(e) => self.message = e.to_string(),
