@@ -1,0 +1,794 @@
+// «Crear MKV…»: botón del panel de resultados y su ventana.
+use super::*;
+use crate::remux::{
+    self, Added, Entry, Job, Kind, Plan, Source, State,
+    judge::{Measured, Verdict, judge, low},
+};
+use std::path::Path;
+
+const LANGUAGES: [(&str, &str, &str); 13] = [
+    ("es-419", "", "Español latino"),
+    ("es-ES", "", "Español de España"),
+    ("es", "spa", "Español"),
+    ("en", "eng", "Inglés"),
+    ("ja", "jpn", "Japonés"),
+    ("pt-BR", "", "Portugués de Brasil"),
+    ("pt", "por", "Portugués"),
+    ("fr", "fre", "Francés"),
+    ("de", "ger", "Alemán"),
+    ("it", "ita", "Italiano"),
+    ("zh", "chi", "Chino"),
+    ("ko", "kor", "Coreano"),
+    ("und", "", "Sin definir"),
+];
+fn language(code: &str) -> String {
+    LANGUAGES
+        .iter()
+        .find(|l| code.eq_ignore_ascii_case(l.0) || code.eq_ignore_ascii_case(l.1))
+        .map_or_else(|| code.to_owned(), |l| format!("{} ({code})", l.2))
+}
+fn valid(code: &str) -> bool {
+    !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+struct Row {
+    entry: Entry,
+    on: bool,
+    language: String,
+    name: String,
+    default: bool,
+}
+impl Row {
+    fn title(&self) -> String {
+        let e = &self.entry;
+        let kind = if e.kind == Kind::Audio {
+            "Audio"
+        } else {
+            "Subtítulo"
+        };
+        let mut text = format!("{kind} {} · {}", e.ordinal + 1, e.codec);
+        match e.channels {
+            Some(1) => text.push_str(" · mono"),
+            Some(2) => text.push_str(" · estéreo"),
+            Some(n) => text.push_str(&format!(" · {n} canales")),
+            None => {}
+        }
+        if e.forced {
+            text.push_str(" · forzado");
+        }
+        text
+    }
+}
+type Files = [PathBuf; 2];
+// Última medición con confianza en pantalla.
+struct Heard {
+    files: Files,
+    offset: f64,
+    confidence: f64,
+    weak: bool,
+    // Subtítulo contra subtítulo: usó la película entera.
+    whole: bool,
+}
+#[derive(Default)]
+pub(super) struct Creator {
+    open: bool,
+    // None: aún no se busca. Some(None): no está.
+    tool: Option<Option<PathBuf>>,
+    files: Files,
+    load: Option<Receiver<Result<[Source; 2]>>>,
+    sources: Option<[Source; 2]>,
+    rows: Vec<Row>,
+    // La pista que se mide no se pudo reconocer en mkvmerge.
+    lost: bool,
+    // Pistas de A que mkvmerge no sabe copiar.
+    missing: usize,
+    output: PathBuf,
+    // Avisos ya aceptados: si cambian, hay que volver a confirmarlos.
+    agreed: Vec<String>,
+    error: String,
+    job: Option<Job>,
+    // Mover la vista borra la confianza en pantalla; aquí se conserva la del offset actual.
+    heard: Option<Heard>,
+    // Pista de B que se medía al marcar las casillas.
+    measured: (Option<usize>, usize),
+}
+impl Creator {
+    /// Detiene mkvmerge y espera a que se borre el temporal.
+    pub fn stop(&mut self) {
+        self.job = None;
+    }
+    fn select(&mut self, slots: &[Slot; 2]) {
+        self.measured = (slots[1].sub, slots[1].index);
+        let [a, b] = self.sources.as_ref().unwrap();
+        let count = |s: &Source, k| s.tracks.iter().filter(|t| t.kind == k).count();
+        self.missing = slots[0]
+            .info
+            .tracks
+            .len()
+            .saturating_sub(count(a, Kind::Audio))
+            + slots[0]
+                .info
+                .subs
+                .len()
+                .saturating_sub(count(a, Kind::Subtitle));
+        let info = &slots[1].info;
+        let measured = match slots[1].sub {
+            Some(i) => info
+                .subs
+                .get(i)
+                .and_then(|s| b.locate(Kind::Subtitle, i, &s.language, info.subs.len())),
+            None => info
+                .tracks
+                .get(slots[1].index)
+                .and_then(|t| b.locate(Kind::Audio, t.index, &t.language, info.tracks.len())),
+        }
+        .map(|t| t.id);
+        self.lost = measured.is_none();
+        self.rows = b
+            .tracks
+            .iter()
+            .filter(|t| matches!(t.kind, Kind::Audio | Kind::Subtitle))
+            .map(|t| Row {
+                entry: t.clone(),
+                on: Some(t.id) == measured,
+                language: t.language.clone(),
+                name: t.name.clone(),
+                default: false,
+            })
+            .collect();
+    }
+}
+fn plural(n: usize, one: &str, many: &str) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {many}")),
+    }
+}
+fn contents(s: &Source) -> String {
+    let count = |k| s.tracks.iter().filter(|t| t.kind == k).count();
+    let parts: Vec<_> = [
+        plural(count(Kind::Video), "video", "videos"),
+        plural(count(Kind::Audio), "audio", "audios"),
+        plural(count(Kind::Subtitle), "subtítulo", "subtítulos"),
+        plural(s.chapters, "capítulo", "capítulos"),
+        plural(s.attachments, "adjunto", "adjuntos"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    parts.join(", ")
+}
+fn reveal(path: &Path) {
+    let mut c = std::process::Command::new("explorer.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer no entiende el entrecomillado habitual de los argumentos.
+        c.raw_arg(format!("/select,\"{}\"", path.display()));
+    }
+    let _ = c.spawn();
+}
+fn name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into()
+}
+fn main_button(text: &str) -> Button<'_> {
+    Button::new(RichText::new(text).color(Color32::BLACK)).fill(ACCENT)
+}
+impl App {
+    pub(super) fn verdict(&self) -> Verdict {
+        let subs = self.sub_mode();
+        // Los mismos puntos y el mismo ajuste que muestra el panel de resultados.
+        let fitted: Vec<_> = if subs {
+            self.points.iter().map(|p| (p.0, p.1)).collect()
+        } else {
+            crate::cuts::fitted(&self.points)
+        };
+        let film = self.sweep_verdict();
+        let fixed = matches!(film, Some((sweep::Kind::Fixed, _)));
+        // Con offset fijo en toda la película, este ajuste podría contradecirlo.
+        let fit = drift_fit(&fitted).filter(|_| !fixed);
+        let heard = self.creator.heard.as_ref().filter(|h| {
+            h.offset == self.offset
+                && (self.slots.iter().zip(&h.files)).all(|(s, path)| &s.path == path)
+        });
+        judge(&Measured {
+            offset: self.offset,
+            confidence: heard.map(|h| h.confidence),
+            weak: heard.is_some_and(|h| h.weak),
+            points: &self.points,
+            fitted: &fitted,
+            steady: subs && fit.is_some_and(|f| captions::steady(&f, &self.points)),
+            fit,
+            subs,
+            whole: fixed || subs && heard.is_some_and(|h| h.whole),
+            unsure: film.is_some_and(|(_, sure)| !sure),
+            measuring: self.sweep.busy(),
+            cuts: self.comparison.cuts.is_some() || self.cuts.text().is_some(),
+            searching: self.cuts.busy(),
+            drift: self.cuts.drift(&self.points),
+            duration: self.slots[0].duration(),
+            fps: self
+                .slots
+                .each_ref()
+                .map(|s| s.info.video.as_ref().map(|v| v.fps())),
+        })
+    }
+    /// Fila bajo los resultados y, si está abierta, la ventana.
+    pub(super) fn create_mkv(&mut self, ui: &mut Ui) {
+        if let Some(c) = self.confidence {
+            let subs = self.sub_mode();
+            self.creator.heard = Some(Heard {
+                files: self.slots.each_ref().map(|s| s.path.clone()),
+                offset: self.offset,
+                confidence: c,
+                weak: c < low(subs),
+                // Con puntos, la confianza puede venir de «Ir a» un punto medido con audio.
+                whole: subs && self.slots[0].sub.is_some() && self.points.is_empty(),
+            });
+        }
+        let loaded = self.slots.iter().all(|s| {
+            s.info.video.is_some() || !s.info.tracks.is_empty() || !s.info.subs.is_empty()
+        });
+        let state = self.creator.job.as_ref().map(Job::state);
+        if !loaded && state.is_none() {
+            self.creator.open = false;
+            return;
+        }
+        let verdict = self.verdict();
+        ui.separator();
+        ui.horizontal(|ui| match &state {
+            Some(state) => {
+                self.progress(ui, state, true);
+                if !self.creator.open && ui.button("Ver").clicked() {
+                    self.creator.open = true;
+                }
+            }
+            None => {
+                let tool = self.creator.tool.get_or_insert_with(remux::find).is_some();
+                let ready = tool && verdict.block.is_none();
+                if ui
+                    .add_enabled(ready, main_button("Crear MKV…"))
+                    .clicked()
+                {
+                    self.creator.open = true;
+                    self.creator.files = Files::default();
+                }
+                if !tool {
+                    ui.colored_label(GOLD, "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.");
+                    if ui.button("Buscar de nuevo").clicked() {
+                        self.creator.tool = None;
+                    }
+                } else if let Some(why) = &verdict.block {
+                    ui.add(Label::new(RichText::new(why).color(GOLD)).truncate())
+                        .on_hover_text(why);
+                } else {
+                    ui.label("Un archivo nuevo con todo lo de A y las pistas que elijas de B.");
+                }
+            }
+        });
+        if self.creator.open {
+            let mut open = true;
+            Window::new("Crear MKV")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(680.)
+                .pivot(Align2::CENTER_CENTER)
+                .default_pos(ui.ctx().content_rect().center())
+                .show(ui.ctx(), |ui| {
+                    ui.set_width(680.);
+                    match &state {
+                        Some(state) => self.outcome(ui, state),
+                        None => self.form(ui, &verdict),
+                    }
+                });
+            self.creator.open &= open;
+        }
+        if self.creator.job.as_ref().is_some_and(Job::busy) || self.creator.load.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+    }
+    fn progress(&mut self, ui: &mut Ui, state: &State, short: bool) {
+        let file = name(self.creator.job.as_ref().unwrap().output());
+        match state {
+            State::Working(_) | State::Checking => {
+                let (n, text) = match state {
+                    State::Working(n) => (*n, format!("Creando {n} %")),
+                    _ => (100, "Comprobando el archivo…".into()),
+                };
+                ui.add(
+                    ProgressBar::new(n as f32 / 100.)
+                        .desired_width(if short { 220. } else { 560. })
+                        .text(text),
+                );
+                let job = self.creator.job.as_ref().unwrap();
+                if job.cancelling() {
+                    ui.label("Cancelando…");
+                } else if ui.button("Cancelar").clicked() {
+                    job.cancel();
+                }
+                if short {
+                    ui.add(Label::new(file).truncate());
+                }
+            }
+            State::Done { path, warnings } => {
+                ui.colored_label(
+                    ACCENT,
+                    if warnings.is_empty() {
+                        "MKV creado"
+                    } else {
+                        "MKV creado, con advertencias"
+                    },
+                );
+                if ui.button("Abrir carpeta").clicked() {
+                    reveal(path);
+                }
+                if short {
+                    self.another(ui, "Crear otro…");
+                    ui.add(Label::new(name(path)).truncate());
+                }
+            }
+            State::Cancelled => {
+                ui.label("Cancelado. A y B siguen igual.");
+                if short {
+                    self.another(ui, "Crear MKV…");
+                }
+            }
+            State::Failed(e) => {
+                if short {
+                    self.another(ui, "Volver a intentar");
+                }
+                ui.add(Label::new(
+                    RichText::new(format!("No se pudo crear: {e}")).color(Color32::LIGHT_RED),
+                ))
+                .on_hover_text(e);
+            }
+        }
+    }
+    // Vuelve al formulario con el offset y las pistas de ahora.
+    fn another(&mut self, ui: &mut Ui, text: &str) {
+        if ui.button(text).clicked() {
+            // Tras un fallo se conserva lo ya elegido.
+            if let Some(job) = self.creator.job.take()
+                && matches!(job.state(), State::Done { .. })
+            {
+                self.creator.files = Files::default();
+            }
+            self.creator.open = true;
+        }
+    }
+    fn outcome(&mut self, ui: &mut Ui, state: &State) {
+        match state {
+            State::Working(_) | State::Checking => {
+                ui.label(format!(
+                    "Guardando {}",
+                    self.creator.job.as_ref().unwrap().output().display()
+                ));
+                ui.horizontal(|ui| self.progress(ui, state, false));
+                ui.small("Puedes cerrar esta ventana y seguir usando el programa.");
+            }
+            State::Done { path, warnings } => {
+                ui.label(path.display().to_string());
+                for w in warnings {
+                    ui.colored_label(GOLD, w);
+                }
+                ui.horizontal(|ui| {
+                    self.progress(ui, state, false);
+                    self.another(ui, "Crear otro…");
+                });
+            }
+            State::Cancelled | State::Failed(_) => {
+                self.progress(ui, state, false);
+                self.another(ui, "Volver");
+            }
+        }
+    }
+    fn prepare(&mut self) {
+        let files = self.slots.each_ref().map(|s| s.path.clone());
+        let c = &mut self.creator;
+        if c.files != files {
+            c.files = files.clone();
+            c.sources = None;
+            c.rows.clear();
+            c.error.clear();
+            c.agreed.clear();
+            c.output = remux::suggest(&files[0]);
+            let tool = c.tool.clone().flatten().unwrap_or_default();
+            let (tx, rx) = mpsc::channel();
+            c.load = Some(rx);
+            thread::spawn(move || {
+                let read = || -> Result<_> {
+                    Ok([
+                        remux::identify(&tool, &files[0])?,
+                        remux::identify(&tool, &files[1])?,
+                    ])
+                };
+                let _ = tx.send(read());
+            });
+        }
+        if let Some(rx) = &c.load {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Ok(Ok(s)) => {
+                    c.sources = Some(s);
+                    c.select(&self.slots);
+                }
+                Ok(Err(e)) => c.error = format!("{e:#}"),
+                Err(_) => c.error = "Lectura interrumpida".into(),
+            }
+            self.creator.load = None;
+        } else if c.sources.is_some() && c.measured != (self.slots[1].sub, self.slots[1].index) {
+            c.select(&self.slots);
+        }
+    }
+    fn form(&mut self, ui: &mut Ui, verdict: &Verdict) {
+        self.prepare();
+        let c = &mut self.creator;
+        if let Some(why) = &verdict.block {
+            ui.colored_label(GOLD, why);
+            return;
+        }
+        let Some([a, b]) = &c.sources else {
+            if c.error.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Leyendo las pistas…");
+                });
+            } else {
+                ui.colored_label(Color32::LIGHT_RED, &c.error);
+            }
+            return;
+        };
+        ui.label("Se guarda un archivo nuevo. A y B no se modifican.");
+        ui.add_space(6.);
+        ui.colored_label(ACCENT, "De A se copia todo");
+        ui.label(contents(a));
+        ui.add_space(6.);
+        let sync = verdict.sync;
+        ui.colored_label(
+            GOLD,
+            format!(
+                "De B se agrega, {}{}",
+                if sync.ms == 0 && sync.ratio.is_none() {
+                    "sin moverla".into()
+                } else {
+                    format!("con {:+} ms", sync.ms)
+                },
+                if sync.ratio.is_some() {
+                    " y la velocidad corregida"
+                } else {
+                    ""
+                }
+            ),
+        );
+        if c.lost {
+            ui.label("Elige las pistas: no se pudo reconocer la que estás midiendo.");
+        }
+        let mut chosen = None;
+        ScrollArea::vertical().max_height(230.).show(ui, |ui| {
+            Grid::new("pistas de B").striped(true).show(ui, |ui| {
+                for h in ["Pista", "Idioma", "Nombre", "Predeterminada"] {
+                    ui.small(h);
+                }
+                ui.end_row();
+                for (i, r) in c.rows.iter_mut().enumerate() {
+                    let fits = sync.ratio.is_none() || r.entry.kind == Kind::Subtitle;
+                    r.on &= fits;
+                    ui.add_enabled_ui(fits, |ui| {
+                        let text = r.title();
+                        ui.checkbox(&mut r.on, text);
+                    });
+                    ui.add_enabled_ui(r.on, |ui| {
+                        ComboBox::from_id_salt(("idioma", i))
+                            .width(165.)
+                            .selected_text(language(&r.language))
+                            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                            .show_ui(ui, |ui| {
+                                for (code, _, text) in LANGUAGES {
+                                    if ui
+                                        .selectable_label(r.language == code, text)
+                                        .clicked()
+                                    {
+                                        r.language = code.into();
+                                        ui.close();
+                                    }
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label("Otro código");
+                                    ui.add(TextEdit::singleline(&mut r.language).desired_width(60.));
+                                });
+                            });
+                    });
+                    ui.add_enabled(
+                        r.on,
+                        TextEdit::singleline(&mut r.name)
+                            .min_size(vec2(200., 0.))
+                            .desired_width(200.)
+                            .hint_text("Sin nombre"),
+                    );
+                    if ui
+                        .add_enabled(r.on, Checkbox::without_text(&mut r.default))
+                        .on_hover_text("El reproductor la elige sola. Se quita esa marca a la pista de A del mismo tipo.")
+                        .changed()
+                        && r.default
+                    {
+                        chosen = Some((i, r.entry.kind));
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some((i, kind)) = chosen {
+            for (j, r) in c.rows.iter_mut().enumerate() {
+                r.default &= j == i || r.entry.kind != kind;
+            }
+        }
+        if sync.ratio.is_some() && c.rows.iter().any(|r| r.entry.kind == Kind::Audio) {
+            ui.colored_label(GOLD, "B va a otra velocidad. Los subtítulos se corrigen al crear el archivo. El audio no: conviértelo antes con el comando de FFmpeg del panel de resultados y abre como B el archivo que resulte.");
+        }
+        let fonts = b.fonts.len();
+        if fonts > 0
+            && c.rows
+                .iter()
+                .any(|r| r.on && remux::styled(&r.entry.codec_id))
+        {
+            ui.label(format!(
+                "También se {} de B para ver bien el subtítulo.",
+                if fonts == 1 {
+                    "copia 1 fuente".into()
+                } else {
+                    format!("copian {fonts} fuentes")
+                }
+            ));
+        }
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            ui.label("Guardar como");
+            ui.strong(name(&c.output));
+            if ui.button("Cambiar…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Matroska", &["mkv"])
+                    .set_directory(c.output.parent().unwrap_or(Path::new("")))
+                    .set_file_name(name(&c.output))
+                    .save_file()
+            {
+                c.error = remux::check_output(&path, &a.path, &b.path)
+                    .err()
+                    .map_or_else(String::new, |e| e.to_string());
+                c.output = path;
+            }
+        });
+        if let Some(folder) = c.output.parent() {
+            ui.add(Label::new(format!("En {}", folder.display())).truncate());
+        }
+        let mut doubts = verdict.doubts.clone();
+        if c.missing > 0 {
+            doubts.push(format!(
+                "mkvmerge no reconoce {} de A: no {} en el archivo nuevo.",
+                if c.missing == 1 {
+                    "1 pista".into()
+                } else {
+                    format!("{} pistas", c.missing)
+                },
+                if c.missing == 1 {
+                    "estará"
+                } else {
+                    "estarán"
+                }
+            ));
+        }
+        if let Some(note) = verdict.note {
+            ui.add_space(6.);
+            ui.label(note);
+        }
+        if !doubts.is_empty() {
+            ui.add_space(6.);
+            for d in &doubts {
+                ui.colored_label(GOLD, d);
+            }
+            let mut sure = c.agreed == doubts;
+            if ui
+                .checkbox(&mut sure, "Lo sé, crear de todos modos")
+                .changed()
+            {
+                c.agreed = if sure { doubts.clone() } else { vec![] };
+            }
+        }
+        let sure = doubts.is_empty() || c.agreed == doubts;
+        if !c.error.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &c.error);
+        }
+        ui.add_space(6.);
+        let tracks: Vec<_> = c
+            .rows
+            .iter()
+            .filter(|r| r.on)
+            .map(|r| Added {
+                id: r.entry.id,
+                language: r.language.clone(),
+                name: r.name.trim().into(),
+                default: r.default,
+            })
+            .collect();
+        let ready = !tracks.is_empty() && tracks.iter().all(|t| valid(&t.language)) && sure;
+        ui.horizontal(|ui| {
+            if ui.add_enabled(ready, main_button("Crear")).clicked() {
+                let plan = Plan {
+                    a: a.clone(),
+                    b: b.clone(),
+                    sync,
+                    tracks: tracks.clone(),
+                    output: c.output.clone(),
+                };
+                let tool = c.tool.clone().flatten().unwrap_or_default();
+                match remux::start(&tool, plan) {
+                    Ok(job) => c.job = Some(job),
+                    Err(e) => c.error = format!("{e:#}"),
+                }
+            }
+            if tracks.is_empty() {
+                ui.label("Elige al menos una pista de B.");
+            } else if !ready && sure {
+                ui.label("Revisa el código de idioma.");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn entry(id: u64, kind: Kind, ordinal: usize, codec_id: &str) -> Entry {
+        Entry {
+            id,
+            kind,
+            ordinal,
+            codec: codec_id.into(),
+            codec_id: codec_id.into(),
+            language: "spa".into(),
+            name: String::new(),
+            default: true,
+            forced: false,
+            channels: None,
+            bytes: None,
+        }
+    }
+    // Par con las pistas ya leídas: B trae el audio con un TID que no es el de ffprobe.
+    fn app() -> App {
+        let mut app = App::default();
+        app.creator.tool = Some(Some("mkvmerge.exe".into()));
+        for (slot, name) in app.slots.iter_mut().zip(["A.mkv", "B.mkv"]) {
+            slot.path = name.into();
+            slot.info.duration = 7200.;
+            slot.info.tracks.push(Track {
+                language: "spa".into(),
+                ..Default::default()
+            });
+            slot.info.subs.push(crate::probe::Sub {
+                language: "spa".into(),
+                ..Default::default()
+            });
+        }
+        app
+    }
+    fn load(app: &mut App) {
+        let source = |name: &str| Source {
+            path: name.into(),
+            size: 1,
+            duration: None,
+            tracks: vec![
+                entry(4, Kind::Audio, 0, "A_AC3"),
+                entry(7, Kind::Subtitle, 0, "S_TEXT/ASS"),
+            ],
+            fonts: vec![1, 2],
+            attachments: 2,
+            chapters: 12,
+            titled: false,
+            charset: None,
+        };
+        let c = &mut app.creator;
+        c.open = true;
+        c.files = ["A.mkv".into(), "B.mkv".into()];
+        c.output = "salida.mkv".into();
+        c.sources = Some([source("A.mkv"), source("B.mkv")]);
+        c.select(&app.slots);
+    }
+    fn text(app: &mut App) -> String {
+        let ctx = Context::default();
+        let mut all = String::new();
+        // Una ventana nueva se mide en el primer cuadro y se pinta en el segundo.
+        for _ in 0..3 {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500., 800.))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
+            out.textures_delta.clear();
+            all = format!("{:?}", out.shapes);
+        }
+        all
+    }
+    #[test]
+    fn bloquea_y_avisa() {
+        let mut app = app();
+        app.offset = 2000.;
+        assert!(text(&mut app).contains("las pistas que elijas de B"));
+        app.points = vec![(20., 2000., Some(0.9)), (280., 5000., Some(0.9))];
+        assert!(text(&mut app).contains("puede haber un corte"));
+        app.points.clear();
+        app.comparison.cuts = Some("El offset cambia".into());
+        load(&mut app);
+        let shown = text(&mut app);
+        assert!(shown.contains("Con cortes no se puede") && !shown.contains("Guardar como"));
+        app.comparison.cuts = None;
+        app.creator.tool = Some(None);
+        app.creator.open = false;
+        assert!(text(&mut app).contains("Falta mkvmerge"));
+    }
+    #[test]
+    fn formulario() {
+        let mut app = app();
+        load(&mut app);
+        let on = |app: &App| app.creator.rows.iter().map(|r| r.on).collect::<Vec<_>>();
+        assert_eq!(on(&app), [true, false]);
+        let shown = text(&mut app);
+        assert!(shown.contains("1 audio, 1 subtítulo, 12 capítulos, 2 adjuntos"));
+        // Sin medir pide confirmarlo.
+        assert!(shown.contains("ninguna medición") && shown.contains("Lo sé"));
+        // La confianza sigue valiendo al mover la vista, no al mover B.
+        app.offset = 2500.;
+        app.confidence = Some(0.03);
+        text(&mut app);
+        app.confidence = None;
+        assert!(text(&mut app).contains("poca confianza (3.0 %)"));
+        app.offset = 2600.;
+        let shown = text(&mut app);
+        assert!(!shown.contains("poca confianza") && shown.contains("a mano"));
+        // Con otra velocidad, el audio se desmarca y no se puede elegir.
+        app.points = [(30., 928.8), (150., 5843.9), (270., 10758.9)]
+            .map(|(t, d)| (t, d, Some(0.9)))
+            .to_vec();
+        let shown = text(&mut app);
+        assert_eq!(on(&app), [false, false]);
+        assert!(shown.contains("-313 ms y la velocidad corregida"));
+        assert!(shown.contains("B va a otra velocidad"));
+        app.creator.rows[1].on = true;
+        assert!(text(&mut app).contains("copian 2 fuentes"));
+    }
+    #[test]
+    fn el_boton_abre() {
+        use eframe::egui::Event as Input;
+        let mut app = app();
+        let ctx = Context::default();
+        let click = |app: &mut App, pos: Pos2| {
+            for pressed in [None, Some(true), Some(false), None] {
+                let mut events = vec![Input::PointerMoved(pos)];
+                events.extend(pressed.map(|pressed| Input::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }));
+                let input = RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| app.create_mkv(ui));
+                out.textures_delta.clear();
+            }
+        };
+        // Sin mkvmerge de verdad: solo importa que se abra y pida las pistas.
+        click(&mut app, pos2(40., 22.));
+        assert!(app.creator.open && app.creator.files[1] == Path::new("B.mkv"));
+    }
+    #[test]
+    fn idiomas() {
+        assert_eq!(language("spa"), "Español (spa)");
+        assert_eq!(language("es-419"), "Español latino (es-419)");
+        assert_eq!(language("eu"), "eu");
+        assert!(valid("pt-BR") && !valid("") && !valid("es:x"));
+    }
+}

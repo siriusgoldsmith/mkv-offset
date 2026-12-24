@@ -6,6 +6,7 @@ mod memory;
 mod mkv;
 mod playback;
 mod probe;
+mod remux;
 mod spectrogram;
 mod subs;
 mod survey;
@@ -46,6 +47,9 @@ fn read(path: &str, index: &str, full: bool, bounds: Vec<(f64, f64)>) -> Result<
 }
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "remux") {
+        return remux::cli(&args);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("cues" | "measure-subs")

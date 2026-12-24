@@ -84,6 +84,8 @@ mod recall;
 #[path = "sweep.rs"]
 mod sweep;
 use crate::memory::Ident;
+#[path = "remux_view.rs"]
+mod remux_view;
 #[path = "views.rs"]
 mod views;
 use views::{Analysis, Mode, View};
@@ -795,6 +797,7 @@ fn round_ticks() {
     assert!((x - 113.314).abs() < 0.001);
 }
 struct App {
+    creator: remux_view::Creator,
     recall: recall::Recall,
     cuts: breaks::Cuts,
     sweep: sweep::Sweep,
@@ -822,6 +825,7 @@ struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
+            creator: Default::default(),
             recall: Default::default(),
             cuts: Default::default(),
             sweep: Default::default(),
@@ -981,7 +985,8 @@ impl App {
         ];
         let cursor = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|p| r.contains(*p));
+            // Con otra ventana encima, la rueda y el puntero son de ella.
+            .filter(|p| r.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
         let scroll = ui.input(|i| i.smooth_scroll_delta().y);
         if self.wait_for_idle {
             self.wait_for_idle = scroll != 0. || ui.input(|i| i.pointer.any_down());
@@ -1535,6 +1540,7 @@ impl eframe::App for App {
         self.controls(ui);
         ui.separator();
         self.results(ui);
+        self.create_mkv(ui);
         self.sync_transport(state, std::time::Instant::now());
         let busy = ui.input(|i| i.pointer.any_down());
         self.history
@@ -1567,6 +1573,7 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.sync_memory(true);
+        self.creator.stop();
     }
 }
 pub fn run(paths: Vec<String>) -> Result<()> {

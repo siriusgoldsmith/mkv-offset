@@ -69,6 +69,7 @@ struct Note {
     // Puntos a los que corresponde. Si cambian, deja de mostrarse.
     points: Vec<Point>,
     kind: Kind,
+    sure: bool,
     color: Color32,
     text: String,
 }
@@ -229,6 +230,7 @@ impl App {
         let fail = |text| Note {
             points: self.points.clone(),
             kind: Kind::Unclear,
+            sure: false,
             color: Color32::LIGHT_RED,
             text,
         };
@@ -281,6 +283,7 @@ impl App {
         let note = Some(Note {
             points: points.clone(),
             kind,
+            sure: report.sure,
             color,
             text,
         });
@@ -340,13 +343,20 @@ impl App {
         self.sweep.marks[k].undone = undo;
         true
     }
-    /// Muestra el veredicto si corresponde a los puntos en pantalla y dice cuál es.
-    pub(super) fn sweep_results(&self, ui: &mut Ui) -> Option<Kind> {
-        let note = self.sweep.note.as_ref()?;
+    fn sweep_note(&self) -> Option<&Note> {
         // El veredicto es del audio: con subtítulos en B mandan sus propios avisos.
-        if self.sweep.busy() || self.sub_mode() || note.points != self.points {
-            return None;
-        }
+        self.sweep
+            .note
+            .as_ref()
+            .filter(|note| !self.sweep.busy() && !self.sub_mode() && note.points == self.points)
+    }
+    /// Veredicto que corresponde a los puntos en pantalla y si es seguro.
+    pub(super) fn sweep_verdict(&self) -> Option<(Kind, bool)> {
+        self.sweep_note().map(|note| (note.kind, note.sure))
+    }
+    /// Muestra ese veredicto y dice cuál es.
+    pub(super) fn sweep_results(&self, ui: &mut Ui) -> Option<Kind> {
+        let note = self.sweep_note()?;
         ui.colored_label(note.color, &note.text);
         Some(note.kind)
     }
@@ -434,6 +444,27 @@ mod tests {
         app.poll_sweep();
         assert!(!app.sweep.busy());
         app.sync_cuts();
+    }
+    #[test]
+    fn crear_mkv_respeta_el_veredicto() {
+        // Entre doblajes los puntos bailan: sigue siendo un offset fijo y seguro.
+        let points = [(20., 500.), (100., 500.), (200., 530.)];
+        let mut app = ready();
+        deliver(&mut app, report(Verdict::Fixed(500.), &points));
+        let v = app.verdict();
+        assert!(v.block.is_none() && v.doubts.is_empty(), "{v:?}");
+        assert_eq!((v.sync.ms, v.sync.ratio), (500, None));
+        let mut app = ready();
+        let mut r = fixed(500.);
+        r.sure = false;
+        deliver(&mut app, r);
+        assert!(app.verdict().doubts[0].contains("no es segura"));
+        let mut app = ready();
+        deliver(&mut app, cut());
+        assert!(app.verdict().block.unwrap().contains("Con cortes"));
+        let _job = fake(&mut app);
+        app.cuts = Default::default();
+        assert!(app.verdict().block.unwrap().contains("midiendo"));
     }
     #[test]
     fn fijo_se_aplica_deshace_y_rehace() {

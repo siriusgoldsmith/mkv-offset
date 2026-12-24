@@ -154,13 +154,19 @@ impl Drop for Temp {
 }
 fn fallback(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> Result<()> {
     static ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let file = std::env::temp_dir().join(format!(
-        "mkv-offset-{}-{}.mks",
-        std::process::id(),
-        ID.fetch_add(1, Relaxed)
-    ));
-    fs::File::create_new(&file)?;
-    let tmp = Temp(file);
+    let tmp = loop {
+        let file = std::env::temp_dir().join(format!(
+            "mkv-offset-{}-{}.mks",
+            std::process::id(),
+            ID.fetch_add(1, Relaxed)
+        ));
+        match fs::File::create_new(&file) {
+            Ok(_) => break Temp(file),
+            // Windows reutiliza los números de proceso: puede ser un resto de otra vez.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    };
     let mut cmd = crate::probe::command("ffmpeg");
     cmd.args(["-nostdin", "-v", "error", "-y", "-copyts", "-i"])
         .arg(path)
