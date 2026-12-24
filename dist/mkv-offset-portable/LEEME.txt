@@ -14,10 +14,12 @@ a otra velocidad o si hay cortes, con el offset de cada parte. Ctrl+Z lo deshace
 Doblajes: Auto-alinear también sirve entre idiomas distintos, porque compara la música y
 los efectos. Si no hay coincidencia clara, avisa y no mueve B.
 
-Crear MKV...: guarda un archivo nuevo con todo lo de A y las pistas que elijas de B, ya
-sincronizadas. A y B no se tocan y nunca se reemplaza un archivo que ya exista. Con cortes
-no se puede crear; si B va a otra velocidad, solo agrega subtítulos.
+Crear MKV...: guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya
+sincronizadas. El video, los capítulos y los adjuntos de A se copian siempre. A y B no se
+tocan y nunca se reemplaza un archivo que ya exista. Con cortes no se puede crear; si B va
+a otra velocidad, solo agrega subtítulos.
       mkv-offset.exe remux A.mkv B.mkv --offset 2500 --tracks a:0,s:1 -o salida.mkv
+Con --drop a:1,s:0 se quitan pistas de A.
 
 Medición sin ventana en un punto:
       mkv-offset.exe measure A.mkv 0 B.mkv 0 --at 600 --at 3600 [--window 60] [--range 10]

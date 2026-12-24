@@ -34,7 +34,7 @@ Durante la reproducción, el video sigue al cabezal: si el decodificador se atra
 
 ### Crear el MKV
 
-Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con todo lo de A (video, audios, subtítulos, capítulos y adjuntos) más las pistas de B que elijas, ya sincronizadas. Viene marcada la pista que estás midiendo. Para cada una puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
+Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya sincronizadas. De A vienen marcados todos los audios y subtítulos: desmarca los que no quieras. El video, los capítulos y los adjuntos de A se copian siempre. Si no queda ningún audio, lo avisa y pide confirmarlo. De B viene marcada la pista que estás midiendo. Para cada una de B puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
 
 Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y en `Archivos de programa\MKVToolNix`. Si no está, el resto del programa funciona igual.
 
@@ -46,9 +46,10 @@ Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se
 ```powershell
 mkv-offset remux A.mkv B.mkv --offset 2500 --tracks a:0,s:1 -o salida.mkv
 mkv-offset remux A.mkv B.srt --offset -7300 --ratio 25025/24000 --tracks s:0 -o salida.mkv
+mkv-offset remux A.mkv B.mkv --offset 2500 --tracks a:0 --drop a:1,s:0 -o salida.mkv
 ```
 
-`a:N` y `s:N` cuentan desde 0 los audios y los subtítulos de B. Las protecciones son las mismas. La CLI no revisa si hay cortes ni cuánta confianza tiene la medición.
+`a:N` y `s:N` cuentan desde 0 los audios y los subtítulos: los de B en `--tracks` (se agregan) y los de A en `--drop` (se quitan). Sin `--drop` se copia todo lo de A. Las protecciones son las mismas. La CLI no revisa si hay cortes, cuánta confianza tiene la medición ni si queda algún audio.
 
 En las pruebas, el audio agregado quedó a menos de 0,7 ms del offset pedido, y los subtítulos a menos de 0,1 ms. mkvmerge trabaja en milisegundos enteros, así que un offset con decimales se redondea y puede sumar hasta 0,5 ms.
 
