@@ -1,4 +1,4 @@
-use crate::decode::Progress;
+use crate::{decode::Progress, lang::say};
 use anyhow::{Result, ensure};
 use num_complex::Complex32 as C;
 use rayon::prelude::*;
@@ -56,7 +56,7 @@ pub fn compute(pcm: &[i16], p: &Progress) -> Result<Vec<[u8; 128]>> {
     spec.par_iter_mut()
         .enumerate()
         .try_for_each(|(i, col)| -> Result<()> {
-            ensure!(!p.cancel.load(Relaxed), "Cancelado");
+            ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
             let mut x: [C; 1024] = std::array::from_fn(|j| {
                 C::new(
                     hann[j]

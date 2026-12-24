@@ -1,6 +1,7 @@
 //! Mediciones guardadas por par de archivos, en la carpeta de datos local del usuario.
+use crate::lang::{self, Lang, Say, say};
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::{
     fs,
@@ -49,7 +50,7 @@ pub struct Entry {
     pub subs: [Option<usize>; 2],
     pub offset: f64,
     pub points: Vec<Point>,
-    pub cuts: Option<String>,
+    pub cuts: Option<Say>,
     #[serde(default)]
     pub film: Option<Film>,
 }
@@ -69,7 +70,34 @@ pub struct Film {
     pub sure: bool,
     /// El que se aplicó, si es fijo.
     pub offset: Option<f64>,
-    pub text: String,
+    pub text: Say,
+}
+/// Los dos idiomas, para que lo recuperado siga al activo. Un texto solo vale para ambos:
+/// así se guardaba cuando no había inglés.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Texts {
+    One(String),
+    Both([String; 2]),
+}
+impl Serialize for Say {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let [es, en] = Lang::ALL.map(|l| lang::with(l, || self.to_string()));
+        if es == en {
+            Texts::One(es)
+        } else {
+            Texts::Both([es, en])
+        }
+        .serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for Say {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match Texts::deserialize(d)? {
+            Texts::One(s) => Say::of(|| s.clone()),
+            Texts::Both([es, en]) => say!("{es}", "{en}"),
+        })
+    }
 }
 impl Entry {
     fn valid(&self) -> bool {
@@ -109,11 +137,17 @@ fn load(file: &Path) -> Result<Vec<Entry>> {
 }
 // Turno entre ventanas del programa: leer, cambiar y escribir sin perder lo de la otra.
 fn edit(file: &Path, change: impl FnOnce(&mut Vec<Entry>)) -> Result<()> {
-    fs::create_dir_all(file.parent().context("Sin carpeta")?)?;
+    fs::create_dir_all(
+        file.parent()
+            .with_context(|| say!("Sin carpeta", "No folder"))?,
+    )?;
     let turn = fs::File::create(file.with_extension("lock"))?;
     let mut tries = 0;
     while turn.try_lock().is_err() {
-        ensure!(tries < 100, "Otra ventana está guardando");
+        ensure!(
+            tries < 100,
+            say!("Otra ventana está guardando", "Another window is saving")
+        );
         tries += 1;
         thread::sleep(Duration::from_millis(20));
     }
@@ -123,7 +157,9 @@ fn edit(file: &Path, change: impl FnOnce(&mut Vec<Entry>)) -> Result<()> {
 }
 // Escribir aparte y renombrar: nunca queda un archivo a medias.
 fn store(file: &Path, list: &[Entry]) -> Result<()> {
-    let dir = file.parent().context("Sin carpeta")?;
+    let dir = file
+        .parent()
+        .with_context(|| say!("Sin carpeta", "No folder"))?;
     let temp = dir.join("mediciones.tmp");
     let result = (|| -> Result<()> {
         let mut f = fs::File::create(&temp)?;
@@ -246,12 +282,12 @@ pub mod tests {
             subs: [None, Some(2)],
             offset: 2500.125,
             points: vec![(30., 2500., Some(0.9)), (900.5, 2501., None)],
-            cuts: Some("El offset cambia".into()),
+            cuts: Some(say!("El offset cambia", "The offset changes")),
             film: Some(Film {
                 kind: Kind::Fixed,
                 sure: false,
                 offset: Some(2500.125),
-                text: "Parece offset fijo".into(),
+                text: say!("Parece offset fijo", "Looks like a fixed offset"),
             }),
         }
     }
@@ -314,6 +350,21 @@ pub mod tests {
                 "mediciones.lock"
             ]
         );
+    }
+    #[test]
+    fn texts_follow_the_language() {
+        let v = serde_json::to_value(entry(1)).unwrap();
+        let e = Entry::deserialize(&v).unwrap();
+        assert_eq!(e, entry(1));
+        let film = e.film.unwrap();
+        assert_eq!(&*film.text, "Parece offset fijo");
+        lang::with(Lang::En, || {
+            assert_eq!(&*film.text, "Looks like a fixed offset")
+        });
+        // Lo guardado antes de haber inglés: un solo texto.
+        let old = Say::deserialize(serde_json::json!("El offset cambia")).unwrap();
+        lang::with(Lang::En, || assert_eq!(&*old, "El offset cambia"));
+        assert_eq!(serde_json::json!(old), "El offset cambia");
     }
     #[test]
     fn unreadable_is_kept_and_windows_take_turns() {

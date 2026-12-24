@@ -4,6 +4,7 @@ use crate::{
     align::{Fit, auto_align, drift_fit, needed},
     cuts::{self, Finder, LOW, Outcome, clock},
     decode::{Audio, Progress},
+    lang::{Say, say, t, tf},
     probe::{Track, probe},
     subs::{RATIOS, Segment},
 };
@@ -58,14 +59,15 @@ impl Control {
     pub fn check(&self) -> Result<()> {
         match self.stalled.load(Relaxed) {
             0 => {}
-            n => bail!(
+            n => bail!(say!(
                 "la lectura de {} no avanza. El archivo puede estar incompleto o dañado",
+                "reading {} is stuck. The file may be incomplete or damaged",
                 ["A", "B"][n - 1]
-            ),
+            )),
         }
         ensure!(
             !self.sides.iter().any(|p| p.cancel.load(Relaxed)),
-            "Cancelado"
+            say!("Cancelado", "Cancelled")
         );
         Ok(())
     }
@@ -120,7 +122,7 @@ pub enum Verdict {
     Speed(Fit),
     /// `true` si algún minuto es aproximado.
     Cuts(Vec<Segment>, bool),
-    Unclear(String),
+    Unclear(Say),
 }
 #[derive(Debug)]
 pub struct Report {
@@ -134,7 +136,7 @@ pub struct Report {
     pub verdict: Verdict,
 }
 impl Report {
-    fn unclear(planned: usize, points: Vec<Point>, why: String) -> Self {
+    fn unclear(planned: usize, points: Vec<Point>, why: Say) -> Self {
         Self {
             points,
             planned,
@@ -147,42 +149,55 @@ impl Report {
     pub fn count(&self) -> String {
         let (n, all) = (self.agree, self.planned);
         if self.sure {
-            format!("{n} de {all} puntos coinciden")
+            tf!("{n} de {all} puntos coinciden", "{n} of {all} points match")
         } else if n == all {
-            format!("{n} de {all} puntos coinciden, pero son pocos: revísalo a oído")
+            tf!(
+                "{n} de {all} puntos coinciden, pero son pocos: revísalo a oído",
+                "{n} of {all} points match, but they are few: check it by ear"
+            )
         } else {
-            format!(
-                "Solo {n} de {all} puntos coinciden y el resto no se pudo comprobar: revísalo a oído en varias partes"
+            tf!(
+                "Solo {n} de {all} puntos coinciden y el resto no se pudo comprobar: revísalo a oído en varias partes",
+                "Only {n} of {all} points match and the rest could not be checked: check it by ear in several parts"
             )
         }
     }
     pub fn text(&self) -> String {
         let count = self.count();
-        let seems = |s: &str| {
-            if self.sure {
-                s.to_owned()
-            } else {
-                format!("Parece {}", s.to_lowercase())
-            }
-        };
+        let seems = |sure, unsure| if self.sure { sure } else { unsure };
         match &self.verdict {
             Verdict::Fixed(d) => {
                 let d = crate::align::clean(*d);
-                format!("{}: {d:+.2} ms. {count}", seems("Offset fijo"))
+                format!(
+                    "{}: {d:+.2} ms. {count}",
+                    seems(
+                        t!("Offset fijo", "Fixed offset"),
+                        t!("Parece offset fijo", "Looks like a fixed offset")
+                    )
+                )
             }
-            Verdict::Speed(f) => format!(
+            Verdict::Speed(f) => tf!(
                 "{}: un solo offset no sirve. Usa t_A = t_B × {:.8} {:+.2} ms ({}). {count}",
-                seems("Velocidad distinta"),
+                "{}: a single offset will not work. Use t_A = t_B × {:.8} {:+.2} ms ({}). {count}",
+                seems(
+                    t!("Velocidad distinta", "Different speed"),
+                    t!("Parece velocidad distinta", "Looks like a different speed")
+                ),
                 f.r,
                 f.d_ms,
-                f.suggested_ratio.unwrap_or("razón estimada")
+                f.suggested_ratio
+                    .unwrap_or(t!("razón estimada", "estimated ratio"))
             ),
             Verdict::Cuts(s, rough) => format!(
                 "{}{}. {count}",
                 cuts::notice(s),
-                if *rough { " (minuto aproximado)" } else { "" }
+                if *rough {
+                    t!(" (minuto aproximado)", " (approximate time)")
+                } else {
+                    ""
+                }
             ),
-            Verdict::Unclear(why) => format!("No se pudo medir: {why}"),
+            Verdict::Unclear(why) => tf!("No se pudo medir: {why}", "Could not measure: {why}"),
         }
     }
     pub fn json(&self) -> Value {
@@ -233,7 +248,7 @@ struct Survey<'a> {
     /// Velocidad conocida que indica el segundo punto. None: no se pudo saber.
     ratio: Option<f64>,
     /// Último tramo que no se pudo leer.
-    error: Option<String>,
+    error: Option<Say>,
 }
 /// Mide y clasifica. `offset` es el que haya en pantalla: solo orienta la búsqueda.
 pub fn run(audio: [Audio; 2], load: Load, ctl: &Control, offset: f64) -> Result<Report> {
@@ -250,9 +265,11 @@ pub fn run(audio: [Audio; 2], load: Load, ctl: &Control, offset: f64) -> Result<
     let planned = s.grid(offset).len();
     match s.run(offset) {
         // Un archivo que no se deja leer es un resultado, no una falla del programa.
-        Err(e) if ctl.stalled.load(Relaxed) > 0 => {
-            Ok(Report::unclear(planned, vec![], format!("{e:#}")))
-        }
+        Err(e) if ctl.stalled.load(Relaxed) > 0 => Ok(Report::unclear(
+            planned,
+            vec![],
+            Say::of(|| format!("{e:#}")),
+        )),
         r => r,
     }
 }
@@ -300,7 +317,10 @@ impl Survey<'_> {
             let ready: Vec<_> = ready.collect();
             jobs.iter()
                 .map(|&(t, d, range)| {
-                    let pair = [&ready[0], &ready[1]].map(|rx| rx.recv().context("Sin lectura"));
+                    let pair = [&ready[0], &ready[1]].map(|rx| {
+                        rx.recv()
+                            .with_context(|| say!("Sin lectura", "Nothing was read"))
+                    });
                     ctl.check()?;
                     let [a, b] = pair;
                     *done += 1;
@@ -309,7 +329,7 @@ impl Survey<'_> {
                         (Ok(a), Ok(b)) => (a, b),
                         // Un tramo ilegible no impide medir los demás.
                         (Err(e), _) | (_, Err(e)) => {
-                            error = Some(format!("{e:#}"));
+                            error = Some(Say::of(|| format!("{e:#}")));
                             return Ok(None);
                         }
                     };
@@ -353,7 +373,10 @@ impl Survey<'_> {
             return Ok(Report::unclear(
                 0,
                 vec![],
-                "A y B casi no tienen tramo en común. Mide un momento con Auto-alinear".into(),
+                say!(
+                    "A y B casi no tienen tramo en común. Mide un momento con Auto-alinear",
+                    "A and B have almost no section in common. Measure one moment with Auto-align"
+                ),
             ));
         }
         // Primero un rango que cubra PAL desde el comienzo; después, el máximo.
@@ -394,15 +417,28 @@ impl Survey<'_> {
     fn few(&mut self, planned: usize) -> Result<Report> {
         let n = self.hits.len();
         let why = match &self.error {
-            Some(e) if n == 0 => format!("no se pudo leer el audio. {e}"),
+            Some(e) if n == 0 => say!(
+                "no se pudo leer el audio. {e}",
+                "the audio could not be read. {e}"
+            ),
             _ => {
                 let found = match n {
-                    0 => format!("ninguno de los {planned} puntos coincide"),
-                    1 => format!("solo 1 de {planned} puntos es fiable"),
-                    n => format!("solo {n} de {planned} puntos son fiables"),
+                    0 => say!(
+                        "ninguno de los {planned} puntos coincide",
+                        "none of the {planned} points match"
+                    ),
+                    1 => say!(
+                        "solo 1 de {planned} puntos es fiable",
+                        "only 1 of {planned} points is reliable"
+                    ),
+                    n => say!(
+                        "solo {n} de {planned} puntos son fiables",
+                        "only {n} of {planned} points are reliable"
+                    ),
                 };
-                format!(
-                    "{found}. Comprueba que sean la misma película. Si lo son, prueba con pistas del mismo idioma o busca una escena con música o golpes y usa Auto-alinear"
+                say!(
+                    "{found}. Comprueba que sean la misma película. Si lo son, prueba con pistas del mismo idioma o busca una escena con música o golpes y usa Auto-alinear",
+                    "{found}. Check that they are the same movie. If they are, try tracks in the same language, or find a scene with music or loud hits and use Auto-align"
                 )
             }
         };
@@ -587,7 +623,7 @@ impl Survey<'_> {
         }
         let points = self.points();
         let pairs: Vec<_> = points.iter().map(|p| (p.0, p.1)).collect();
-        let fit = drift_fit(&pairs).context("Puntos repetidos")?;
+        let fit = drift_fit(&pairs).with_context(|| say!("Puntos repetidos", "Repeated points"))?;
         let mut offsets: Vec<f64> = pairs.iter().map(|p| p.1).collect();
         offsets.sort_by(f64::total_cmp);
         let middle = offsets[offsets.len() / 2];
@@ -604,9 +640,10 @@ impl Survey<'_> {
         } else if fit.residual < NEAR && (fit.suggested_ratio.is_some() || !cuts::jumps(&points)) {
             Verdict::Speed(fit)
         } else if !cuts::jumps(&points) {
-            Verdict::Unclear(
-                "el offset cambia de a poco, pero no a una velocidad constante. Revisa los puntos con «Ir a»".into(),
-            )
+            Verdict::Unclear(say!(
+                "el offset cambia de a poco, pero no a una velocidad constante. Revisa los puntos con «Ir a»",
+                "the offset changes gradually, but not at a constant speed. Check the points with \"Go to\""
+            ))
         } else {
             self.ctl.searching.store(true, Relaxed);
             self.ctl.percent.store(0, Relaxed);
@@ -619,14 +656,21 @@ impl Survey<'_> {
             match found {
                 Ok(Outcome::Cuts(s, rough)) => Verdict::Cuts(steady(s, &points), rough),
                 Ok(Outcome::Drift) if fit.residual < NEAR => Verdict::Speed(fit),
-                Ok(Outcome::Drift) => Verdict::Unclear(
-                    "la velocidad no es la misma en toda la película. Fija puntos en cada parte"
-                        .into(),
-                ),
-                Ok(Outcome::Unclear(s)) => {
-                    Verdict::Unclear(s.replacen("El offset", "el offset", 1))
-                }
-                Err(e) => Verdict::Unclear(format!("no se pudo buscar el corte. {e:#}")),
+                Ok(Outcome::Drift) => Verdict::Unclear(say!(
+                    "la velocidad no es la misma en toda la película. Fija puntos en cada parte",
+                    "the speed is not the same throughout the movie. Add points in each part"
+                )),
+                Ok(Outcome::Unclear(s)) => Verdict::Unclear(Say::of(|| {
+                    s.replacen(
+                        t!("El offset", "The offset"),
+                        t!("el offset", "the offset"),
+                        1,
+                    )
+                })),
+                Err(e) => Verdict::Unclear(say!(
+                    "no se pudo buscar el corte. {e:#}",
+                    "the cut could not be found. {e:#}"
+                )),
             }
         };
         let follows = |&&(t, d, _): &&Point| match &verdict {
@@ -656,8 +700,9 @@ impl Survey<'_> {
             (sure, &verdict, &good[..], &grid[..])
             && (b - a) * 2. < hi - lo
         {
-            let why = format!(
+            let why = say!(
                 "solo coincide la parte de {} a {} ({middle:+.0} ms) y el resto no. Pueden ser películas o versiones distintas: usa Auto-alinear en otras partes",
+                "only the part from {} to {} matches ({middle:+.0} ms). They may be different movies or versions: use Auto-align in other parts",
                 clock(*a),
                 clock(*b)
             );
@@ -701,9 +746,12 @@ pub fn cli(args: &[String]) -> Result<()> {
         let t = info
             .tracks
             .get(index.parse::<usize>()?)
-            .context("Índice de audio inexistente")?;
+            .with_context(|| say!("Índice de audio inexistente", "No such audio track"))?;
         let a = Audio::empty(t.start, t.end.unwrap_or(info.duration));
-        ensure!(a.len > 0, "Duración de audio desconocida");
+        ensure!(
+            a.len > 0,
+            say!("Duración de audio desconocida", "Unknown audio duration")
+        );
         Ok((path.into(), t.clone(), a))
     };
     let (a, b) = thread::scope(|s| {
@@ -734,6 +782,7 @@ pub fn cli(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::{self, Lang};
     // Ruido grave, como la voz o la música, con altibajos que cambian cada 0,3 s.
     fn noise(seconds: usize, mut seed: u32) -> Vec<i16> {
         let mut next = || {
@@ -777,7 +826,7 @@ mod tests {
     }
     #[test]
     fn offset_fijo_aunque_sea_grande() {
-        let mut r = Report::unclear(10, vec![], String::new());
+        let mut r = Report::unclear(10, vec![], Say::default());
         r.verdict = Verdict::Fixed(-0.0004);
         assert!(r.text().contains("offset fijo: +0.00 ms"), "{}", r.text());
         // Mucho más allá del rango inicial, y con tres minutos en silencio.
@@ -791,6 +840,81 @@ mod tests {
             r.text()
                 .contains(&format!("{} de 10 puntos coinciden", r.agree))
         );
+    }
+    #[test]
+    fn veredictos_en_ingles() {
+        let part = |from, to, offset_ms| Segment {
+            from,
+            to,
+            offset_ms,
+            confidence: 0.9,
+        };
+        let cuts = || vec![part(0., 200., 2000.), part(200., 600., 5000.)];
+        let fit = |points: &[(f64, f64)]| Verdict::Speed(drift_fit(points).unwrap());
+        let pal = [(30., 928.8), (150., 5843.9), (270., 10758.9)];
+        let odd = [(30., 0.), (150., 60.), (270., 120.)];
+        for (verdict, sure, agree, start, end) in [
+            (
+                Verdict::Fixed(2500.),
+                true,
+                9,
+                "Fixed offset: +2500.00 ms. ",
+                "9 of 10 points match",
+            ),
+            (
+                Verdict::Fixed(2500.),
+                false,
+                10,
+                "Looks like a fixed offset: ",
+                "but they are few: check it by ear",
+            ),
+            (
+                fit(&pal),
+                true,
+                10,
+                "Different speed: a single offset will not work. Use t_A = ",
+                "(25/23.976). 10 of 10 points match",
+            ),
+            (
+                fit(&odd),
+                false,
+                4,
+                "Looks like a different speed: ",
+                "Only 4 of 10 points match and the rest could not be checked: check it by ear in several parts",
+            ),
+            (
+                Verdict::Cuts(cuts(), false),
+                true,
+                9,
+                "The offset changes: +2000 ms until 00:03:20, ",
+                "will not work. 9 of 10 points match",
+            ),
+            (
+                Verdict::Cuts(cuts(), true),
+                true,
+                9,
+                "The offset changes: ",
+                "will not work (approximate time). 9 of 10 points match",
+            ),
+            (
+                Verdict::Unclear(say!("así", "like this")),
+                false,
+                0,
+                "Could not measure: ",
+                "like this",
+            ),
+        ] {
+            let r = Report {
+                points: vec![],
+                planned: 10,
+                agree,
+                sure,
+                verdict,
+            };
+            let text = lang::with(Lang::En, || r.text());
+            assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+        }
+        assert!(matches!(fit(&odd), Verdict::Speed(f) if f.suggested_ratio.is_none()));
     }
     #[test]
     fn velocidad_distinta() {
@@ -951,5 +1075,9 @@ mod tests {
         };
         let r = run(empty(), &load, &ctl, 0.).unwrap();
         assert!(r.text().contains("la lectura de B no avanza"));
+        // Lo ya medido cambia con el idioma.
+        lang::with(Lang::En, || {
+            assert!(r.text().contains("Could not measure: reading B is stuck"));
+        });
     }
 }

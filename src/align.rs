@@ -1,4 +1,4 @@
-use crate::{decode::Audio, spectrogram::Plan};
+use crate::{decode::Audio, lang::say, spectrogram::Plan};
 use anyhow::{Result, ensure};
 use num_complex::Complex32;
 use rayon::prelude::*;
@@ -214,9 +214,18 @@ impl Search<'_> {
                 best = (d, peak, r)
             }
         }
-        ensure!(best.1 > 0., "No hay señal común suficiente");
+        ensure!(
+            best.1 > 0.,
+            say!(
+                "No hay señal común suficiente",
+                "Not enough signal in common"
+            )
+        );
         let (d, peak, ratio) = self.scan(HZ, window.min(20.), 0.020, best.0, best.2);
-        ensure!(peak > 0., "Sin correlación en el audio");
+        ensure!(
+            peak > 0.,
+            say!("Sin correlación en el audio", "No correlation in the audio")
+        );
         Ok((1000. * d, peak * (1. - 0.5 / ratio.max(1.))))
     }
     // Doblajes: PCM aplanado en todo el rango. None = sin señal o sin solape suficiente.
@@ -455,17 +464,21 @@ pub fn auto_align(
             && center < a.end()
             && (0.1..=3600.).contains(&window)
             && (0.001..=300.).contains(&range),
-        "Centro, ventana o rango fuera de límites"
+        say!(
+            "Centro, ventana o rango fuera de límites",
+            "Center, window or range out of bounds"
+        )
     );
     for (audio, bounds) in [a, b]
         .into_iter()
         .zip(needed(center, window, range, offset))
     {
         if let Some(i) = audio.missing(bounds) {
-            anyhow::bail!(
+            anyhow::bail!(say!(
                 "Falta analizar audio en {:.3} s",
+                "Audio not analyzed yet at {:.3} s",
                 audio.start + i as f64 * 10.
-            );
+            ));
         }
     }
     let s = Search { a, b, center };

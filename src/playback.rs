@@ -1,5 +1,6 @@
 use crate::{
     decode,
+    lang::{Say, say},
     lean::{self, Feed},
     probe::{self, Track, Video},
     video::{self, Frame},
@@ -52,7 +53,7 @@ fn spawn(cmd: &mut Command) -> Result<(Guard, ChildStdout, std::process::ChildSt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("No se pudo iniciar ffmpeg")?;
+        .with_context(|| say!("No se pudo iniciar ffmpeg", "Could not start ffmpeg"))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     Ok((Guard(Arc::new(Process(Mutex::new(child)))), out, err))
@@ -63,7 +64,7 @@ struct Queue {
     samples: VecDeque<Stereo>,
     silence: usize,
     done: bool,
-    error: Option<String>,
+    error: Option<Say>,
 }
 impl Queue {
     fn available(&self) -> usize {
@@ -199,7 +200,7 @@ fn stream(
                 let ok = src.guard.0.success();
                 let Some((feeder, stop)) = src.feeder.take() else {
                     let msg = src.log.join().unwrap_or_default();
-                    break (!ok).then(|| format!("ffmpeg audio: {msg}"));
+                    break (!ok).then(|| Say::of(|| format!("ffmpeg audio: {msg}")));
                 };
                 stop.store(true, Relaxed);
                 let eof = matches!(feeder.join(), Ok(Ok(true)));
@@ -223,7 +224,7 @@ fn stream(
                         );
                         (src.out, src.log) = (next.out, next.log);
                     }
-                    Err(e) => break Some(e.to_string()),
+                    Err(e) => break Some(Say::of(|| format!("{e}"))),
                 }
             };
         if let Some(queue) = weak.upgrade() {
@@ -442,7 +443,7 @@ fn record(
         let done = {
             let mut q = q.lock().unwrap();
             if let Some(e) = &q.error {
-                anyhow::bail!("{e}")
+                anyhow::bail!(e.clone())
             }
             let quiet = q.silence.min(need - data.len());
             q.silence -= quiet;
@@ -470,11 +471,22 @@ impl Output {
     pub fn open(start: f64) -> Result<Self> {
         let device = cpal::default_host()
             .default_output_device()
-            .context("No hay dispositivo de salida de audio")?;
+            .with_context(|| {
+                say!(
+                    "No hay dispositivo de salida de audio",
+                    "No audio output device"
+                )
+            })?;
         let config = device.default_output_config()?;
         let rate = config.sample_rate() as usize;
         let channels = config.channels() as usize;
-        ensure!(channels >= 2, "Se necesita una salida estéreo");
+        ensure!(
+            channels >= 2,
+            say!(
+                "Se necesita una salida estéreo",
+                "A stereo output is required"
+            )
+        );
         let mix = Arc::new(Mutex::new(Mixer {
             repeat: None,
             lanes: Default::default(),
@@ -514,7 +526,10 @@ impl Output {
             cpal::SampleFormat::F32 => stream!(f32),
             cpal::SampleFormat::I16 => stream!(i16),
             cpal::SampleFormat::I32 => stream!(i32),
-            f => anyhow::bail!("Formato de audio no compatible: {f:?}"),
+            f => anyhow::bail!(say!(
+                "Formato de audio no compatible: {f:?}",
+                "Unsupported audio format: {f:?}"
+            )),
         };
         stream.play()?;
         Ok(Self {
@@ -535,7 +550,7 @@ impl Backend for Output {
         let m = self.mix.lock().unwrap();
         for q in &m.lanes {
             if let Some(e) = &q.lock().unwrap().error {
-                anyhow::bail!("{e}")
+                anyhow::bail!(e.clone())
             }
         }
         if let Some(r) = &m.repeat {
@@ -569,7 +584,10 @@ impl Backend for Output {
             let ready = match self.fetch[i].as_ref().map(|f| f.rx.try_recv()) {
                 Some(Ok(tape)) => Some(tape?),
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                    anyhow::bail!("Lectura del tramo interrumpida")
+                    anyhow::bail!(say!(
+                        "Lectura del tramo interrumpida",
+                        "Reading the section was interrupted"
+                    ))
                 }
                 Some(Err(_)) => continue,
                 None => None,
@@ -845,14 +863,14 @@ impl Presentation {
 pub fn playbench(path: &Path, start: f64, seconds: f64, width: usize) -> Result<()> {
     use std::time::Instant;
     let info = probe::probe(path)?;
-    let v = info.video.context("Sin video")?;
+    let v = info.video.with_context(|| say!("Sin video", "No video"))?;
     ensure!(
         start.is_finite()
             && start >= v.start_time
             && start < info.duration
             && seconds.is_finite()
             && seconds > 0.,
-        "Intervalo inválido"
+        say!("Intervalo inválido", "Invalid interval")
     );
     let mut policy = Presentation::default();
     let clock = Instant::now();
@@ -886,7 +904,13 @@ pub fn playbench(path: &Path, start: f64, seconds: f64, width: usize) -> Result<
         let next = ((elapsed * 60.).floor() + 1.) / 60.;
         thread::sleep(Duration::from_secs_f64(next).saturating_sub(clock.elapsed()));
     }
-    ensure!(shown > 0, "Sin cuadros durante la medición");
+    ensure!(
+        shown > 0,
+        say!(
+            "Sin cuadros durante la medición",
+            "No frames during the measurement"
+        )
+    );
     println!(
         "{}",
         serde_json::json!({"first_frame_ms":first.unwrap()*1000.,"shown":shown,"discarded":dropped+movie.discarded,"reseeks":seeks,"max_lag_ms":max*1000.,"mean_lag_ms":total*1000./samples as f64})

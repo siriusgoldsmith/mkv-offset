@@ -1,6 +1,9 @@
 // Recuperar y guardar la medición del par abierto.
 use super::*;
-use crate::memory::{Entry, Ident, Store};
+use crate::{
+    lang::Say,
+    memory::{Entry, Ident, Store},
+};
 
 #[derive(Default)]
 pub(super) struct Recall {
@@ -27,7 +30,7 @@ impl Recall {
     }
 }
 impl App {
-    fn cut_text(&self) -> Option<&String> {
+    fn cut_text(&self) -> Option<&Say> {
         self.comparison.cuts.as_ref().or(self.cuts.text())
     }
     fn unchanged(&self, e: &Entry) -> bool {
@@ -178,7 +181,7 @@ impl App {
     fn put_back(
         &mut self,
         points: Vec<crate::memory::Point>,
-        cuts: Option<String>,
+        cuts: Option<Say>,
         film: Option<crate::memory::Film>,
     ) {
         self.points = points;
@@ -309,7 +312,7 @@ mod tests {
             kind: crate::memory::Kind::Fixed,
             sure: false,
             offset: Some(500.),
-            text: "Parece offset fijo".into(),
+            text: Say::of(|| "Parece offset fijo".into()),
         };
         {
             let mut app = open(&dir);
@@ -338,7 +341,7 @@ mod tests {
         app.slots[1].sub = Some(1);
         app.slots[0].sub = Some(0);
         app.offset = -300.;
-        app.comparison.cuts = Some("El offset cambia: …".into());
+        app.comparison.cuts = Some(Say::of(|| "El offset cambia: …".into()));
         app.sync_memory(true);
         drop(app);
         let mut app = open(&dir);

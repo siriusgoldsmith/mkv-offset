@@ -1,4 +1,5 @@
 use crate::{
+    lang::say,
     lean::{Feed, Tune},
     probe::{Track, command},
     spectrogram,
@@ -83,7 +84,7 @@ impl Audio {
         self.blocks.get(i / 1000)?.as_ref()?.spec.get(i % 1000)
     }
     pub fn new(start: f64, pcm: Vec<i16>, p: &Progress) -> Result<Self> {
-        ensure!(!pcm.is_empty(), "Audio vacío");
+        ensure!(!pcm.is_empty(), say!("Audio vacío", "Empty audio"));
         let spec = spectrogram::compute(&pcm, p)?;
         let mut a = Self::empty(start, start + pcm.len() as f64 / 8000.);
         a.full = Some(Arc::new(Block {
@@ -106,8 +107,11 @@ impl Audio {
         )?;
         ensure!(
             pcm.len() >= hi - lo || (hi == self.len && hi - lo - pcm.len() <= 800),
-            "Audio incompleto cerca de {:.3} s",
-            self.start + lo as f64 / 8000.
+            say!(
+                "Audio incompleto cerca de {:.3} s",
+                "Incomplete audio near {:.3} s",
+                self.start + lo as f64 / 8000.
+            )
         );
         let spec = spectrogram::compute(&pcm, p)?;
         for i in ids {
@@ -115,8 +119,11 @@ impl Audio {
             let h = (l + BLOCK).min(pcm.len());
             ensure!(
                 h >= l || i * BLOCK + BLOCK >= self.len,
-                "Tramo incompleto en {} s",
-                i * 10
+                say!(
+                    "Tramo incompleto en {} s",
+                    "Incomplete section at {} s",
+                    i * 10
+                )
             );
             let l = l.min(h);
             self.blocks[i] = Some(Arc::new(Block {
@@ -130,7 +137,7 @@ impl Audio {
 pub fn load_range(path: &Path, t: &Track, t0: f64, t1: f64, p: &Progress) -> Result<Vec<i16>> {
     let sample = |v: f64| ((v - t.start) * 8000.).round() as usize;
     let (l, h) = (sample(t0), sample(t1));
-    ensure!(h > l, "Intervalo vacío");
+    ensure!(h > l, say!("Intervalo vacío", "Empty interval"));
     decode(path, t, l, h, "", p)
 }
 /// Primero la vía rápida. Si algo no cuadra, el mismo tramo con ffmpeg sobre el archivo.
@@ -146,7 +153,7 @@ fn decode(
         p.lean.fetch_add(1, Relaxed);
         return Ok(pcm);
     }
-    ensure!(!p.cancel.load(Relaxed), "Cancelado");
+    ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
     let cmd = aligned(Some(path), t, l, 8000, Some(h), extra);
     Ok(run(cmd, t.index, (h - l) as f64 / 8000., p, None)?.0)
 }
@@ -167,7 +174,10 @@ pub fn fast(
     // Al final de la pista pueden faltar hasta 0,1 s, igual que tolera Audio::fill.
     ensure!(
         pcm.len() >= h - l || (eof && !pcm.is_empty() && h - l - pcm.len() <= 800),
-        "Menos muestras de las pedidas"
+        say!(
+            "Menos muestras de las pedidas",
+            "Fewer samples than requested"
+        )
     );
     Ok(pcm)
 }
@@ -255,7 +265,7 @@ fn run(
     p: &Progress,
     feed: Option<Feed>,
 ) -> Result<(Vec<i16>, bool)> {
-    ensure!(!p.cancel.load(Relaxed), "Cancelado");
+    ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
     if feed.is_some() {
         cmd.stdin(Stdio::piped());
     }
@@ -277,7 +287,12 @@ fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("No se pudo iniciar ffmpeg. Ponlo junto a mkv-offset.exe o en el PATH")?;
+        .with_context(|| {
+            say!(
+                "No se pudo iniciar ffmpeg. Ponlo junto a mkv-offset.exe o en el PATH",
+                "Could not start ffmpeg. Put it next to mkv-offset.exe or in the PATH"
+            )
+        })?;
     let mut err = child.stderr.take().unwrap();
     let errors = std::thread::spawn(move || {
         let mut s = String::new();
@@ -295,7 +310,7 @@ fn run(
     let mut buf = [0; 65536];
     let result = (|| -> Result<()> {
         loop {
-            ensure!(!p.cancel.load(Relaxed), "Cancelado");
+            ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
             let n = input.read(&mut buf[..65535])?;
             if n == 0 {
                 break;
@@ -329,7 +344,9 @@ fn run(
     result?;
     ensure!(status.success(), "ffmpeg: {msg}");
     let eof = match fed {
-        Some(fed) => fed.ok().context("Falló el hilo de lectura")??,
+        Some(fed) => fed
+            .ok()
+            .with_context(|| say!("Falló el hilo de lectura", "The reading thread failed"))??,
         None => true,
     };
     Ok((pcm, eof))
@@ -347,9 +364,12 @@ pub fn voice(path: &Path, t: &Track, l: usize, h: usize, p: &Progress) -> Result
 }
 pub fn extract(mut cmd: std::process::Command, p: &Progress, duration: f64) -> Result<()> {
     use std::io::BufRead;
-    ensure!(!p.cancel.load(Relaxed), "Cancelado");
+    ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
     let mut child = cmd.stdout(Stdio::piped()).spawn()?;
-    let out = child.stdout.take().context("Sin progreso de ffmpeg")?;
+    let out = child
+        .stdout
+        .take()
+        .with_context(|| say!("Sin progreso de ffmpeg", "No progress from ffmpeg"))?;
     *p.child.lock().unwrap() = Some(child);
     if p.cancel.load(Relaxed) {
         p.stop()
@@ -374,10 +394,16 @@ pub fn extract(mut cmd: std::process::Command, p: &Progress, duration: f64) -> R
         .lock()
         .unwrap()
         .take()
-        .context("Falta proceso")?
+        .with_context(|| say!("Falta proceso", "Missing process"))?
         .wait()?;
-    ensure!(!p.cancel.load(Relaxed), "Cancelado");
-    ensure!(status.success(), "ffmpeg no pudo extraer la pista");
+    ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
+    ensure!(
+        status.success(),
+        say!(
+            "ffmpeg no pudo extraer la pista",
+            "ffmpeg could not extract the track"
+        )
+    );
     Ok(())
 }
 #[cfg(test)]

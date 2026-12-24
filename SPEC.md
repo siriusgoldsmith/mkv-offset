@@ -97,13 +97,14 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
 - El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
 - La ventana Crear MKV mide 694×540, menos si no cabe, con el pie siempre abajo. Las tablas de A y de B tienen las mismas columnas.
-- El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el link a GitHub. Ambos llegan al margen derecho del panel.
+- El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el link a GitHub y el idioma. Ambos llegan al margen derecho del panel.
 - `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados y entre temas.
 
 ### Temas
 
 - `theme.rs`: una `Palette` por tema, con los colores nombrados por función. Se obtiene del tema activo con `palette(ui)`; no hay colores sueltos en la interfaz.
-- Claro al abrir, sin mirar el tema de Windows. Lo elegido va a `%LOCALAPPDATA%\mkv-offset\ajustes.json`, `{"oscuro":true}`, escrito aparte y renombrado. Si falta, está dañado o no se puede escribir: claro y sin avisar. La barra de título sigue al tema.
+- Claro al abrir, sin mirar el tema de Windows. Lo elegido va a `%LOCALAPPDATA%\mkv-offset\ajustes.json`, `{"oscuro":true,"idioma":"es"}`, escrito aparte y renombrado. Si falta, está dañado o no se puede escribir: claro y sin avisar. La barra de título sigue al tema.
+- Idioma: español o inglés (`"idioma":"es|en"`), también en la línea de comandos y en los avisos de mkvmerge (`--ui-language`). Mientras no se elija, el de Windows: español si lo está en cualquier variante; si no, inglés. Lo ya medido o avisado se guarda en los dos idiomas y cambia con él, también en `mediciones.json`.
 - Todo texto de color llega a contraste 4,5:1 sobre los fondos donde aparece (`contraste`). La letra A o B lleva en claro un recuadro del color del carril, porque detrás puede estar lo más oscuro del espectrograma.
 - Espectrograma: magma en oscuro. En claro, del color del carril (silencio) a morado casi negro (fuerte), con luminosidad siempre decreciente.
 - No cambian con el tema la imagen del video, el subtítulo dibujado encima ni el aviso sobre la imagen.

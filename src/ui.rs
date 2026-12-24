@@ -1484,7 +1484,7 @@ impl App {
     /// Devuelve el desfase y la razón para los comandos, o nada si hay cortes.
     fn verdict_text(&mut self, ui: &mut Ui) -> Option<(f64, Option<(i64, i64)>)> {
         if let Some(cuts) = &self.comparison.cuts {
-            ui.colored_label(palette(ui).b, cuts);
+            ui.colored_label(palette(ui).b, &**cuts);
             return None;
         }
         let verdict = self.sweep_results(ui);
@@ -2001,7 +2001,7 @@ mod tests {
                 a.pending = Some((30., rx));
             }),
             ("cortes", |a| {
-                a.comparison.cuts = Some("El offset cambia ".repeat(40))
+                a.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia ".repeat(40)))
             }),
             ("historial", |a| {
                 a.history.commit(20.);

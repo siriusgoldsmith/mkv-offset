@@ -30,6 +30,8 @@ idioma o, si A no tiene, con las voces de su audio (precisión de unos 150 ms).
       mkv-offset.exe measure-subs A.mkv s:0 B.srt
 
 Se abre en modo claro. El botón "Modo oscuro", arriba a la derecha, lo cambia y se recuerda.
+Abajo a la derecha del todo, junto al link de GitHub, se elige el idioma (Español / English).
+La primera vez se usa el de Windows.
 
 Repetir tramo (tecla R): repite unos segundos alrededor del centro mientras ajustas B.
 Cortes: si fijas puntos con offsets distintos, el programa busca en qué minuto cambian.

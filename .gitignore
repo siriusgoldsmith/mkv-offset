@@ -5,6 +5,7 @@
 !/dist/mkv-offset-portable/
 /dist/mkv-offset-portable/*
 !/dist/mkv-offset-portable/LEEME.txt
+!/dist/mkv-offset-portable/README.txt
 # Videos de prueba (unos 380 MB): se generan, ver testdata/README.md.
 /testdata/*.mkv
 /testdata/*.wav

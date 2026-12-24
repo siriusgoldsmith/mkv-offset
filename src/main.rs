@@ -14,6 +14,7 @@ mod subs;
 mod survey;
 mod ui;
 mod video;
+use crate::lang::say;
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::path::Path;
@@ -23,7 +24,7 @@ fn read(path: &str, index: &str, full: bool, bounds: Vec<(f64, f64)>) -> Result<
     let t = info
         .tracks
         .get(index.parse::<usize>()?)
-        .context("Índice de audio inexistente")?;
+        .with_context(|| say!("Índice de audio inexistente", "No such audio track"))?;
     let p = Default::default();
     if full {
         return decode::load(path, t, info.duration, &p);
@@ -68,7 +69,10 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|s| s == "playbench") {
         ensure!(
             args.len() == 4 || (args.len() == 6 && args[4] == "--width"),
-            "playbench archivo t segundos [--width 500]"
+            say!(
+                "playbench archivo t segundos [--width 500]",
+                "playbench file t seconds [--width 500]"
+            )
         );
         return playback::playbench(
             Path::new(&args[1]),
@@ -80,10 +84,15 @@ fn main() -> Result<()> {
     if args.first().is_some_and(|s| s == "frame") {
         ensure!(
             args.len() == 4 || (args.len() == 6 && args[4] == "--width"),
-            "frame archivo t salida.ppm [--width 640]"
+            say!(
+                "frame archivo t salida.ppm [--width 640]",
+                "frame file t output.ppm [--width 640]"
+            )
         );
         let path = Path::new(&args[1]);
-        let v = probe::probe(path)?.video.context("Sin video")?;
+        let v = probe::probe(path)?
+            .video
+            .with_context(|| say!("Sin video", "No video"))?;
         let t = args[2].parse()?;
         let f = video::grab(path, &v, t, args.get(5).map_or(Ok(640), |s| s.parse())?)?;
         let mut ppm = format!("P6\n{} {}\n255\n", f.w, f.h).into_bytes();
@@ -108,20 +117,26 @@ fn main() -> Result<()> {
     let full = args[5..].iter().any(|v| v == "--full");
     let opts: Vec<_> = args[5..].iter().filter(|v| *v != "--full").collect();
     for kv in opts.chunks(2) {
-        let v = kv.get(1).context("Falta valor")?.parse::<f64>()?;
+        let v = kv
+            .get(1)
+            .with_context(|| say!("Falta valor", "Missing value"))?
+            .parse::<f64>()?;
         match kv[0].as_str() {
             "--window" => window = v,
             "--range" => range = v,
             "--at" => times.push(v),
-            _ => anyhow::bail!("Opción desconocida: {}", kv[0]),
+            _ => anyhow::bail!(say!("Opción desconocida: {}", "Unknown option: {}", kv[0])),
         }
     }
-    ensure!(!times.is_empty(), "Falta --at");
+    ensure!(!times.is_empty(), say!("Falta --at", "Missing --at"));
     ensure!(
         (0.1..=3600.).contains(&window)
             && (0.001..=300.).contains(&range)
             && times.iter().all(|v| v.is_finite()),
-        "Tiempo, ventana o rango inválido"
+        say!(
+            "Tiempo, ventana o rango inválido",
+            "Invalid time, window or range"
+        )
     );
     let start = std::time::Instant::now();
     let bounds = |i: usize| {
@@ -161,9 +176,9 @@ fn subtitles(file: &str, selector: Option<&String>) -> Result<(subs::Cues, probe
     };
     let i = selector.map_or(Ok(0), |s| {
         s.strip_prefix("s:")
-            .context("Se esperaba s:N")?
+            .with_context(|| say!("Se esperaba s:N", "Expected s:N"))?
             .parse::<usize>()
-            .context("Índice inválido")
+            .with_context(|| say!("Índice inválido", "Invalid index"))
     })?;
     let ext = path
         .extension()
@@ -171,7 +186,7 @@ fn subtitles(file: &str, selector: Option<&String>) -> Result<(subs::Cues, probe
         .to_string_lossy()
         .to_lowercase();
     let sub = if matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa") {
-        ensure!(i == 0, "Pista inexistente");
+        ensure!(i == 0, say!("Pista inexistente", "No such track"));
         probe::Sub {
             codec: ext,
             ..Default::default()
@@ -180,17 +195,23 @@ fn subtitles(file: &str, selector: Option<&String>) -> Result<(subs::Cues, probe
         probe::probe(path)?
             .subs
             .get(i)
-            .context("Pista inexistente")?
+            .with_context(|| say!("Pista inexistente", "No such track"))?
             .clone()
     };
     let mut out = None;
     subs::load(path, &sub, &Default::default(), &mut |c| out = Some(c))?;
-    Ok((out.context("Sin subtítulos")?, sub))
+    Ok((
+        out.with_context(|| say!("Sin subtítulos", "No subtitles"))?,
+        sub,
+    ))
 }
 fn subs_cli(args: &[String]) -> Result<()> {
     let start = std::time::Instant::now();
     if args[0] == "cues" {
-        ensure!((2..=3).contains(&args.len()), "cues archivo [s:N]");
+        ensure!(
+            (2..=3).contains(&args.len()),
+            say!("cues archivo [s:N]", "cues file [s:N]")
+        );
         let (c, sub) = subtitles(&args[1], args.get(2))?;
         let row = |x: &subs::Cue| json!({"start":x.start,"end":x.end,"text":x.text});
         println!(
@@ -207,13 +228,16 @@ fn subs_cli(args: &[String]) -> Result<()> {
     let mut opts = args[4 + usize::from(sel.is_some())..].iter();
     let (mut at, mut window, mut range) = (None, 600., 60.);
     while let Some(key) = opts.next() {
-        let val = opts.next().context("Falta valor")?.parse::<f64>()?;
-        ensure!(val.is_finite(), "Valor inválido");
+        let val = opts
+            .next()
+            .with_context(|| say!("Falta valor", "Missing value"))?
+            .parse::<f64>()?;
+        ensure!(val.is_finite(), say!("Valor inválido", "Invalid value"));
         match key.as_str() {
             "--at" => at = Some(val),
             "--window" => window = val,
             "--range" => range = val,
-            _ => anyhow::bail!("Opción desconocida"),
+            _ => anyhow::bail!(say!("Opción desconocida", "Unknown option")),
         }
     }
     let (b, _) = subtitles(&args[3], sel)?;
@@ -224,7 +248,7 @@ fn subs_cli(args: &[String]) -> Result<()> {
         let t = info
             .tracks
             .get(i.parse::<usize>()?)
-            .context("Audio inexistente")?;
+            .with_context(|| say!("Audio inexistente", "No such audio track"))?;
         let lo = (at.unwrap_or(window / 2.) - window / 2.).max(0.);
         let a = subs::speech(
             path,
@@ -242,7 +266,7 @@ fn subs_cli(args: &[String]) -> Result<()> {
     let (num, den) = subs::RATIOS
         .into_iter()
         .find(|&(n, d)| n as f64 / d as f64 == m.r)
-        .context("Razón desconocida")?;
+        .with_context(|| say!("Razón desconocida", "Unknown ratio"))?;
     let segments = m
         .segments
         .iter()

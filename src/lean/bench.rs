@@ -10,7 +10,7 @@ pub fn current(path: &Path, t: &Track, l: usize, h: usize) -> Result<(Vec<i16>, 
         .args(["-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"])
         .output()?;
     let secs = start.elapsed().as_secs_f64();
-    ensure!(out.status.success(), "Falló ffmpeg");
+    ensure!(out.status.success(), say!("Falló ffmpeg", "ffmpeg failed"));
     let read = String::from_utf8_lossy(&out.stderr)
         .lines()
         .filter(|x| x.contains("bytes read"))
@@ -81,14 +81,17 @@ fn startup(path: &Path, t: &Track, at: f64, tune: Option<&Tune>) -> Result<f64> 
 pub fn bench(args: &[String]) -> Result<()> {
     ensure!(
         args.len() >= 5,
-        "leanbench archivo pista segundos modos t..."
+        say!(
+            "leanbench archivo pista segundos modos t...",
+            "leanbench file track seconds modes t..."
+        )
     );
     let path = Path::new(&args[0]);
     let info = crate::probe::probe(path)?;
     let t = info
         .tracks
         .get(args[1].parse::<usize>()?)
-        .context("Pista inexistente")?;
+        .with_context(|| say!("Pista inexistente", "No such track"))?;
     let secs: f64 = args[2].parse()?;
     let modes: Vec<_> = args[3].split(',').collect();
     if modes == ["origen"] {
@@ -156,7 +159,7 @@ pub fn bench(args: &[String]) -> Result<()> {
             let v: Vec<f64> = mode.split(':').map(str::parse).collect::<Result<_, _>>()?;
             ensure!(
                 v.len() == 3 && v[0] >= 1. && v[1] >= 1. && v[2] >= 0.,
-                "Modo inválido"
+                say!("Modo inválido", "Invalid mode")
             );
             tune.chunk = (v[0] * 1024.) as usize;
             tune.lanes = v[1] as usize;

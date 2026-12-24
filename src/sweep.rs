@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     cuts::Outcome,
+    lang::{Say, say},
     memory::{Film, Point},
     survey::{self, Control, Report, Verdict},
 };
@@ -69,7 +70,7 @@ struct Note {
 struct State {
     points: Vec<Point>,
     cuts: breaks::Cuts,
-    subs: Option<String>,
+    subs: Option<Say>,
     note: Option<Note>,
 }
 /// Paso del historial que aplicó una medición. Guarda el otro lado: lo de antes si está
@@ -228,16 +229,19 @@ impl App {
         let report = match result {
             Ok(r) => r,
             Err(e) => {
-                self.sweep.note = Some(fail(format!("No se pudo medir: {e:#}")));
+                self.sweep.note = Some(fail(say!(
+                    "No se pudo medir: {e:#}",
+                    "Could not measure: {e:#}"
+                )));
                 return;
             }
         };
-        let mut text = report.text();
+        let mut text = Say::of(|| report.text());
         if matches!(report.verdict, Verdict::Unclear(_)) && report.points.len() < survey::FEW {
             self.sweep.note = Some(fail(text));
             return;
         }
-        let count = report.count();
+        let count = Say::of(|| report.count());
         let (mut offset, mut fixed) = (self.offset, None);
         let (kind, outcome) = match report.verdict {
             Verdict::Fixed(d) => {
@@ -248,19 +252,25 @@ impl App {
             }
             Verdict::Speed(f) => {
                 let name = if report.sure {
-                    "Velocidad distinta"
+                    say!("Velocidad distinta", "Different speed")
                 } else {
-                    "Parece velocidad distinta"
+                    say!("Parece velocidad distinta", "Looks like a different speed")
                 };
-                text = format!("{name}: un offset fijo no sirve. {count}");
+                text = say!(
+                    "{name}: un offset fijo no sirve. {count}",
+                    "{name}: a fixed offset will not work. {count}"
+                );
                 let unknown = f.suggested_ratio.is_none();
                 (Kind::Speed, unknown.then_some(Outcome::Drift))
             }
             Verdict::Cuts(s, rough) => (Kind::Cuts, Some(Outcome::Cuts(s, rough))),
             Verdict::Unclear(_) => {
                 // El porqué ya va en el veredicto: debajo no se repite.
-                let why = "No hay un solo offset que sirva para toda la película";
-                (Kind::Unclear, Some(Outcome::Unclear(why.into())))
+                let why = say!(
+                    "No hay un solo offset que sirva para toda la película",
+                    "No single offset works for the whole movie"
+                );
+                (Kind::Unclear, Some(Outcome::Unclear(why)))
             }
         };
         let points = report.points;
@@ -353,7 +363,7 @@ impl App {
             Kind::Unclear | Kind::Failed => look.error,
             _ => look.b,
         };
-        ui.colored_label(color, &film.text);
+        ui.colored_label(color, &*film.text);
         Some(film.kind)
     }
     /// Veredicto que se recuerda junto con los puntos.
@@ -512,7 +522,7 @@ pub(super) mod tests {
     #[test]
     fn cortes_con_el_mismo_offset_son_un_paso() {
         let mut app = manual();
-        let before = Some("El offset cambia: antes".to_owned());
+        let before = Some(Say::of(|| "El offset cambia: antes".into()));
         app.cuts.recover(&MANUAL, before.clone());
         deliver(&mut app, cut());
         assert_eq!((app.offset, app.points.len()), (100., 3));
@@ -596,7 +606,7 @@ pub(super) mod tests {
         let mut app = manual();
         app.history.commit(100.);
         let few = || {
-            let why = "solo 2 de 10 puntos son fiables".to_owned();
+            let why = Say::of(|| "solo 2 de 10 puntos son fiables".into());
             report(Verdict::Unclear(why), &[(20., 0.), (90., 9.)])
         };
         deliver(&mut app, few());
@@ -609,7 +619,10 @@ pub(super) mod tests {
         assert_eq!((app.history.done.len(), app.points.len()), (1, 2));
         // Con puntos suficientes sí se aplican, y es un paso.
         let points = [(20., 0.), (90., 900.), (200., 300.)];
-        deliver(&mut app, report(Verdict::Unclear("así".into()), &points));
+        deliver(
+            &mut app,
+            report(Verdict::Unclear(Say::of(|| "así".into())), &points),
+        );
         assert_eq!((app.offset, app.points.len()), (100., 3));
         assert!(!app.cuts.busy());
         let s = text(&mut app);

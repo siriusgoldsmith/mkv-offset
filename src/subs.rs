@@ -2,6 +2,7 @@
 //! Convención: t_A = r · t_B + d. `offset = t_A − t_B`; positivo = retrasar B.
 use crate::{
     decode::Progress,
+    lang::say,
     probe::{Sub, Track},
 };
 use anyhow::Result;
@@ -138,7 +139,10 @@ fn parse(data: &[u8], ass: bool) -> Result<Cues> {
             list.push(Cue { start, end, text })
         }
     }
-    ensure!(!list.is_empty(), "No se encontraron tiempos válidos");
+    ensure!(
+        !list.is_empty(),
+        say!("No se encontraron tiempos válidos", "No valid times found")
+    );
     list.sort_by(|a, b| a.start.total_cmp(&b.start));
     Ok(Cues {
         list,
@@ -189,7 +193,7 @@ fn fallback(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> R
 }
 /// Llama a `on` en cuanto hay tiempos (quizá sin texto) y otra vez cuando está el texto.
 pub fn load(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> Result<()> {
-    ensure!(!p.cancel.load(Relaxed), "Cancelado");
+    ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -199,7 +203,7 @@ pub fn load(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> R
         "srt" | "ass" | "ssa" | "vtt" => {
             ensure!(
                 fs::metadata(path)?.len() <= 64 << 20,
-                "Archivo de texto demasiado grande"
+                say!("Archivo de texto demasiado grande", "Text file too large")
             );
             on(parse(
                 &fs::read(path)?,
@@ -214,7 +218,7 @@ pub fn load(path: &Path, sub: &Sub, p: &Progress, on: &mut dyn FnMut(Cues)) -> R
                 path
             };
             if crate::mkv::read(path, sub.tid, p, on).is_err() {
-                ensure!(!p.cancel.load(Relaxed), "Cancelado");
+                ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
                 fallback(path, sub, p, on)?;
             }
         }
@@ -342,7 +346,7 @@ fn solve(a: &[f32], b: &Cues, start: f64, range: f64, offset: f64, voice: bool) 
             && (0.0..=3600.).contains(&range)
             && offset.is_finite()
             && !b.list.is_empty(),
-        "Tramo inválido o vacío"
+        say!("Tramo inválido o vacío", "Invalid or empty section")
     );
     let candidates: Vec<_> = RATIOS
         .par_iter()
@@ -496,7 +500,10 @@ fn cuts(a: &Cues, b: &Cues, signal: &[f32], m: &Measure) -> Vec<Segment> {
 }
 /// Subtítulo contra subtítulo, con las pistas completas.
 pub fn align(a: &Cues, b: &Cues) -> Result<Measure> {
-    ensure!(a.end().max(b.end()) < 80000., "Pista demasiado larga");
+    ensure!(
+        a.end().max(b.end()) < 80000.,
+        say!("Pista demasiado larga", "Track too long")
+    );
     let x = mask(a, 1., 0., (a.end() * HZ).ceil() as usize);
     let mut m = solve(&x, b, 0., 300., 0., false)?;
     m.d_ms = (refine(a, b, m.r, m.d_ms / 1000., 0., a.end() + 1.) * 1000.).round();
@@ -513,12 +520,14 @@ pub fn speech(path: &Path, t: &Track, (lo, hi): (f64, f64), p: &Progress) -> Res
     let start = lo.max(t.start);
     ensure!(
         start.is_finite() && (0.0..=80000.).contains(&(hi - start)) && hi > start,
-        "Intervalo de audio inválido"
+        say!("Intervalo de audio inválido", "Invalid audio interval")
     );
     let l = ((start - t.start) * 8000.).round() as usize;
     let h = l
         .checked_add(((hi - start) * 8000.).round() as usize)
-        .ok_or_else(|| anyhow::anyhow!("Intervalo fuera de escala"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(say!("Intervalo fuera de escala", "Interval out of range"))
+        })?;
     let pcm = crate::decode::voice(path, t, l, h, p)?;
     let plan = Plan::new(256);
     let mut level = Vec::new();
@@ -526,7 +535,7 @@ pub fn speech(path: &Path, t: &Track, (lo, hi): (f64, f64), p: &Progress) -> Res
         if i % 256 == 0 {
             p.percent.store(50 + i * 50 / (pcm.len() / 160), Relaxed);
         }
-        ensure!(!p.cancel.load(Relaxed), "Cancelado");
+        ensure!(!p.cancel.load(Relaxed), say!("Cancelado", "Cancelled"));
         let mut z = [C::default(); 256];
         for (x, &s) in z.iter_mut().zip(frame) {
             x.re = s as f32
@@ -556,7 +565,10 @@ pub fn speech(path: &Path, t: &Track, (lo, hi): (f64, f64), p: &Progress) -> Res
     })
 }
 pub fn align_speech(a: &Speech, b: &Cues, range: f64, offset: f64) -> Result<Measure> {
-    ensure!(a.hz == HZ, "Frecuencia incompatible");
+    ensure!(
+        a.hz == HZ,
+        say!("Frecuencia incompatible", "Incompatible frequency")
+    );
     solve(&a.level, b, a.start, range, offset, true)
 }
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! Matroska mínimo para la entrada estándar de ffmpeg. Ante cualquier duda devuelve un
 //! error y quien llama repite el tramo con ffmpeg sobre el archivo.
 use crate::{
+    lang::say,
     mkv::{CLUSTER, CUES, INFO, TRACKS, bytes, children, get, header, metadata, num, uint, vint},
     probe::Track,
 };
@@ -143,12 +144,12 @@ impl Range {
         let mut part = Part::default();
         let mut body = Vec::new();
         while pos < end {
-            ensure!(!stop.load(Relaxed), "Cancelado");
+            ensure!(!stop.load(Relaxed), say!("Cancelado", "Cancelled"));
             let (id, q, size) = header(r, pos)?;
             let next = q
                 .checked_add(size)
                 .filter(|&x| x <= end)
-                .context("Bloque truncado")?;
+                .with_context(|| say!("Bloque truncado", "Truncated block"))?;
             match id {
                 0xe7 => {
                     let raw = bytes(r, size, 8)?;
@@ -159,16 +160,26 @@ impl Range {
                     let (mut kind, mut at, mut after) = (id, q, q);
                     // Un BlockGroup puede llevar otros elementos antes del bloque.
                     while !matches!(kind, 0xa1 | 0xa3) {
-                        ensure!(after < next, "Grupo sin bloque");
+                        ensure!(
+                            after < next,
+                            say!("Grupo sin bloque", "Group without a block")
+                        );
                         let n;
                         (kind, at, n) = header(r, after)?;
-                        after = at.checked_add(n).context("Grupo truncado")?;
+                        after = at
+                            .checked_add(n)
+                            .with_context(|| say!("Grupo truncado", "Truncated group"))?;
                     }
                     r.seek(SeekFrom::Start(at))?;
                     if vint(r, false)? == self.number {
                         let mut rel = [0; 2];
                         r.read_exact(&mut rel)?;
-                        let base = time.context("Bloque sin tiempo de clúster")?;
+                        let base = time.with_context(|| {
+                            say!(
+                                "Bloque sin tiempo de clúster",
+                                "Block without a cluster time"
+                            )
+                        })?;
                         let t = (base as f64 + i16::from_be_bytes(rel) as f64) * self.scale;
                         if t > self.until {
                             part.past = true;
@@ -177,12 +188,18 @@ impl Range {
                         part.first.get_or_insert(t);
                         r.seek(SeekFrom::Start(pos))?;
                         body.extend(bytes(r, next - pos, 16 << 20)?);
-                        ensure!(body.len() <= 256 << 20, "Clúster excesivo");
+                        ensure!(
+                            body.len() <= 256 << 20,
+                            say!("Clúster excesivo", "Cluster too large")
+                        );
                     }
                 }
                 // Void, CRC-32, Position, PrevSize y SilentTracks.
                 0xec | 0xbf | 0xa7 | 0xab | 0x5854 => {}
-                _ => anyhow::bail!("Elemento {id:x} inesperado"),
+                _ => anyhow::bail!(say!(
+                    "Elemento {id:x} inesperado",
+                    "Unexpected element {id:x}"
+                )),
             }
             pos = next;
         }
@@ -224,28 +241,42 @@ impl Feed {
         until: f64,
         tune: &Tune,
     ) -> Result<Self> {
-        let name = codec(t).context("Códec no comprobado")?;
+        let name = codec(t).with_context(|| say!("Códec no comprobado", "Untested codec"))?;
         let mut r = Reader::open(path, tune)?;
         let len = r.file.metadata()?.len();
         let (id, p, n) = header(&mut r, 0)?;
-        ensure!(id == 0x1a45dfa3 && n < 4096, "Falta cabecera");
+        ensure!(
+            id == 0x1a45dfa3 && n < 4096,
+            say!("Falta cabecera", "Missing header")
+        );
         r.seek(SeekFrom::Start(0))?;
         let mut head = bytes(&mut r, p + n, 8192)?;
         let (base, map) = metadata(&mut r)?;
-        let info = map.get(&INFO).context("Sin Info")?;
+        let info = map
+            .get(&INFO)
+            .with_context(|| say!("Sin Info", "No Info"))?;
         let scale = num(info, 0x2ad7b1).unwrap_or(1_000_000) as f64 * 1e-9;
-        ensure!(scale > 0., "Escala de tiempo inválida");
-        let entry = children(map.get(&TRACKS).context("Sin pistas")?)
-            .filter_map(|x| match x {
-                Ok((0xae, v)) => Some(v),
-                _ => None,
-            })
-            .nth(t.tid)
-            .context("Pista inexistente")?;
+        ensure!(
+            scale > 0.,
+            say!("Escala de tiempo inválida", "Invalid time scale")
+        );
+        let entry = children(
+            map.get(&TRACKS)
+                .with_context(|| say!("Sin pistas", "No tracks"))?,
+        )
+        .filter_map(|x| match x {
+            Ok((0xae, v)) => Some(v),
+            _ => None,
+        })
+        .nth(t.tid)
+        .with_context(|| say!("Pista inexistente", "No such track"))?;
         let codec = std::str::from_utf8(get(entry, 0x86)?)?.trim_end_matches('\0');
         ensure!(
             num(entry, 0x83)? == 2 && codec.split('/').next() == Some(name),
-            "La pista no coincide con la de ffprobe"
+            say!(
+                "La pista no coincide con la de ffprobe",
+                "The track does not match the one from ffprobe"
+            )
         );
         // Segment de tamaño desconocido: ffmpeg lee hasta que se cierre la tubería.
         head.extend([0x18, 0x53, 0x80, 0x67, 1, 255, 255, 255, 255, 255, 255, 255]);
@@ -256,7 +287,10 @@ impl Feed {
 
         // Los Cues suelen indexar solo el video. Sirven igual: dan el inicio del clúster.
         let mut pos = None;
-        for item in children(map.get(&CUES).context("Sin índice")?) {
+        for item in children(
+            map.get(&CUES)
+                .with_context(|| say!("Sin índice", "No index"))?,
+        ) {
             let (k, v) = item?;
             if k != 0xbb {
                 continue;
@@ -264,7 +298,7 @@ impl Feed {
             let time = num(v, 0xb3)? as f64 * scale;
             let cluster = base
                 .checked_add(num(get(v, 0xb7)?, 0xf1)?)
-                .context("Posición inválida")?;
+                .with_context(|| say!("Posición inválida", "Invalid position"))?;
             if seek.is_some_and(|s| time <= s - 0.2) && pos.is_none_or(|(t, _)| time >= t) {
                 pos = Some((time, cluster));
             }
@@ -278,11 +312,16 @@ impl Feed {
                 if id == CLUSTER {
                     break;
                 }
-                pos = p.checked_add(n).context("Posición inválida")?;
+                pos = p
+                    .checked_add(n)
+                    .with_context(|| say!("Posición inválida", "Invalid position"))?;
             }
             pos
         };
-        ensure!(header(&mut r, pos)?.0 == CLUSTER, "Índice inválido");
+        ensure!(
+            header(&mut r, pos)?.0 == CLUSTER,
+            say!("Índice inválido", "Invalid index")
+        );
         Ok(Self {
             path: path.into(),
             r,
@@ -332,10 +371,12 @@ impl Feed {
                 }
                 let step = (|| -> Result<Option<u64>> {
                     let (id, p, n) = header(r, pos)?;
-                    let next = p
-                        .checked_add(n)
-                        .filter(|&x| x <= len)
-                        .context("Clúster truncado o de tamaño desconocido")?;
+                    let next = p.checked_add(n).filter(|&x| x <= len).with_context(|| {
+                        say!(
+                            "Clúster truncado o de tamaño desconocido",
+                            "Truncated cluster or unknown size"
+                        )
+                    })?;
                     if id == CLUSTER {
                         let (k, _, size) = header(r, p)?;
                         // Pasado el final solo se avanza de uno en uno, por si el audio va retrasado.
@@ -366,7 +407,7 @@ impl Feed {
                                     | 0xec
                                     | 0xbf
                             ),
-                            "Elemento {id:x} inesperado"
+                            say!("Elemento {id:x} inesperado", "Unexpected element {id:x}")
                         );
                     }
                     Ok(Some(next))
@@ -381,7 +422,10 @@ impl Feed {
             let Some(job) = queue.pop_front() else {
                 return end.unwrap_or(Ok(true));
             };
-            let (own, part) = job.join().ok().context("Falló un hilo de lectura")?;
+            let (own, part) = job
+                .join()
+                .ok()
+                .with_context(|| say!("Falló un hilo de lectura", "A reading thread failed"))?;
             if stop.load(Relaxed) {
                 return Ok(false);
             }
@@ -390,7 +434,13 @@ impl Feed {
             if let Some(t) = part.first
                 && let Some(latest) = latest.take()
             {
-                ensure!(t <= latest, "El audio empieza tarde en el clúster");
+                ensure!(
+                    t <= latest,
+                    say!(
+                        "El audio empieza tarde en el clúster",
+                        "The audio starts late in the cluster"
+                    )
+                );
             }
             if out.write_all(&part.data).is_err() || part.past {
                 return Ok(false);

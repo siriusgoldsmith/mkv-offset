@@ -464,7 +464,7 @@ impl App {
                 page(ui, |ui| {
                     ui.label(path.display().to_string());
                     for w in warnings {
-                        ui.colored_label(palette(ui).b, w);
+                        ui.colored_label(palette(ui).b, &**w);
                     }
                 });
                 line(ui, |ui| {
@@ -870,7 +870,7 @@ mod tests {
         app.points = vec![(20., 2000., Some(0.9)), (280., 5000., Some(0.9))];
         assert!(text(&mut app).contains("puede haber un corte"));
         app.points.clear();
-        app.comparison.cuts = Some("El offset cambia".into());
+        app.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia".into()));
         load(&mut app);
         let shown = text(&mut app);
         assert!(shown.contains("Con cortes no se puede") && !shown.contains("Guardar como"));
@@ -1124,7 +1124,9 @@ mod tests {
                         .map(|(t, d)| (t, d, Some(0.9)))
                         .to_vec()
                 },
-                |app| app.comparison.cuts = Some("El offset cambia".into()),
+                |app| {
+                    app.comparison.cuts = Some(crate::lang::Say::of(|| "El offset cambia".into()))
+                },
                 // Leyendo las pistas.
                 |app| {
                     app.comparison.cuts = None;

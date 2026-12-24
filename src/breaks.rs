@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     cuts::{self, Finder, Outcome},
+    lang::{Say, say, t},
     memory::Point,
 };
 use captions::Job;
@@ -12,16 +13,17 @@ enum Found {
     Done(Outcome),
 }
 enum Verdict {
-    Cuts(String),
+    Cuts(Say),
     Drift,
-    Unclear(String),
+    Unclear(Say),
 }
 impl From<Outcome> for Verdict {
     fn from(o: Outcome) -> Self {
         match o {
-            Outcome::Cuts(s, rough) => {
-                Self::Cuts(cuts::notice(&s) + if rough { " (minuto aproximado)" } else { "" })
-            }
+            Outcome::Cuts(s, rough) => Self::Cuts(Say::of(|| {
+                let vague = t!(" (minuto aproximado)", " (approximate time)");
+                cuts::notice(&s) + if rough { vague } else { "" }
+            })),
             Outcome::Drift => Self::Drift,
             Outcome::Unclear(s) => Self::Unclear(s),
         }
@@ -40,7 +42,7 @@ impl Cuts {
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
-    pub fn text(&self) -> Option<&String> {
+    pub fn text(&self) -> Option<&Say> {
         match &self.verdict {
             Some(Verdict::Cuts(s)) => Some(s),
             _ => None,
@@ -76,7 +78,7 @@ impl Cuts {
         self.points == points && matches!(self.verdict, Some(Verdict::Drift))
     }
     // Lo recuperado no lanza una búsqueda por su cuenta al abrir los archivos.
-    pub fn recover(&mut self, points: &[Point], text: Option<String>) {
+    pub fn recover(&mut self, points: &[Point], text: Option<Say>) {
         *self = Self {
             points: points.to_vec(),
             verdict: text.map(Verdict::Cuts),
@@ -106,8 +108,9 @@ impl App {
                     }
                     Ok(Ok(Found::Done(o))) => self.cuts.verdict = Some(o.into()),
                     Ok(Err(e)) => {
-                        self.cuts.verdict = Some(Verdict::Unclear(format!(
-                            "No se pudo buscar el corte: {e:#}"
+                        self.cuts.verdict = Some(Verdict::Unclear(say!(
+                            "No se pudo buscar el corte: {e:#}",
+                            "Could not find the cut: {e:#}"
                         )))
                     }
                     Err(_) => {}
@@ -193,11 +196,11 @@ impl App {
         }
         let text = match &self.cuts.verdict {
             Some(Verdict::Cuts(s)) => {
-                ui.colored_label(palette(ui).b, s);
+                ui.colored_label(palette(ui).b, &**s);
                 return true;
             }
             Some(Verdict::Drift) => return false,
-            Some(Verdict::Unclear(s)) => s.as_str(),
+            Some(Verdict::Unclear(s)) => s,
             None if self.sub_mode() || !cuts::jumps(&self.points) => return false,
             None => "Los puntos no siguen una velocidad conocida: puede haber un corte",
         };

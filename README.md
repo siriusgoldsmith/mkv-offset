@@ -16,7 +16,7 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los mensajes de la medición salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
 
-Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor.
+Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor. Junto a ese link se elige el idioma, **Español** o **English**: la primera vez se usa el de Windows, y después se recuerda igual que el tema. La línea de comandos usa el mismo idioma.
 
 ### Reglas y reproducción
 

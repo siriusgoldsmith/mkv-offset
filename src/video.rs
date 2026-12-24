@@ -1,4 +1,7 @@
-use crate::probe::{Video, command};
+use crate::{
+    lang::say,
+    probe::{Video, command},
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     io::Read,
@@ -20,7 +23,10 @@ pub struct Frame {
 pub fn dimensions(v: &Video, t: f64, width: usize) -> Result<(usize, bool)> {
     ensure!(
         t.is_finite() && (1..=8192).contains(&width) && v.width > 0 && v.height > 0,
-        "Tiempo o dimensiones inválidos"
+        say!(
+            "Tiempo o dimensiones inválidos",
+            "Invalid time or dimensions"
+        )
     );
     let (a, b) = v.sample_aspect_ratio;
     let h = 2
@@ -30,7 +36,7 @@ pub fn dimensions(v: &Video, t: f64, width: usize) -> Result<(usize, bool)> {
             .min(8193);
     ensure!(
         h <= 16384 && h * width <= 32_000_000,
-        "Imagen demasiado grande"
+        say!("Imagen demasiado grande", "Image too large")
     );
     let hdr = matches!(v.color_transfer.as_str(), "smpte2084" | "arib-std-b67");
     Ok((h, hdr))
@@ -86,7 +92,7 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("No se pudo iniciar ffmpeg")?;
+            .with_context(|| say!("No se pudo iniciar ffmpeg", "Could not start ffmpeg"))?;
         fn drain(
             mut pipe: impl Read + Send + 'static,
         ) -> thread::JoinHandle<std::io::Result<Vec<u8>>> {
@@ -105,7 +111,7 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("ffmpeg superó 10 s")
+                bail!(say!("ffmpeg superó 10 s", "ffmpeg took more than 10 s"))
             }
             thread::sleep(Duration::from_millis(5));
         };
@@ -124,7 +130,10 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        ensure!(rgba.len() == width * h * 4, "Sin fotograma en {t:.3} s");
+        ensure!(
+            rgba.len() == width * h * 4,
+            say!("Sin fotograma en {t:.3} s", "No frame at {t:.3} s")
+        );
         // Integer ticks avoid the limited significant digits of pts_time.
         let mut base = None;
         for line in log.lines().filter(|l| l.contains("Parsed_showinfo")) {
@@ -134,16 +143,17 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
                     .next()
                     .unwrap()
                     .split_once('/')
-                    .context("Base de tiempo inválida")?;
+                    .with_context(|| say!("Base de tiempo inválida", "Invalid time base"))?;
                 base = Some((n.parse::<f64>()?, d.parse::<f64>()?));
             }
             if let Some((_, s)) = line.split_once(" pts:") {
                 let ticks = s
                     .split_whitespace()
                     .next()
-                    .context("Falta PTS")?
+                    .with_context(|| say!("Falta PTS", "Missing PTS"))?
                     .parse::<i64>()?;
-                let (n, d) = base.context("Falta base de tiempo")?;
+                let (n, d) =
+                    base.with_context(|| say!("Falta base de tiempo", "Missing time base"))?;
                 return Ok(Frame {
                     rgba,
                     w: width,
@@ -154,7 +164,10 @@ pub fn grab(path: &Path, v: &Video, t: f64, width: usize) -> Result<Frame> {
                 });
             }
         }
-        bail!("ffmpeg no informó el PTS")
+        bail!(say!(
+            "ffmpeg no informó el PTS",
+            "ffmpeg did not report the PTS"
+        ))
     };
     match attempt(hdr) {
         Err(_) if hdr && Instant::now() < deadline => attempt(false),

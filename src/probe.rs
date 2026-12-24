@@ -1,3 +1,4 @@
+use crate::lang::say;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{path::Path, process::Command};
@@ -99,7 +100,12 @@ pub fn probe(path: &Path) -> Result<Info> {
         ])
         .arg(path)
         .output()
-        .context("No se pudo iniciar ffprobe. Ponlo junto a mkv-offset.exe o en el PATH")?;
+        .with_context(|| {
+            say!(
+                "No se pudo iniciar ffprobe. Ponlo junto a mkv-offset.exe o en el PATH",
+                "Could not start ffprobe. Put it next to mkv-offset.exe or in the PATH"
+            )
+        })?;
     ensure!(
         out.status.success(),
         "ffprobe: {}",
@@ -113,7 +119,10 @@ fn parse(bytes: &[u8]) -> Result<Info> {
     let mut subs: Vec<Sub> = vec![];
     let mut video = None;
     let mut ordinal = 0;
-    for s in v["streams"].as_array().context("Sin streams")? {
+    for s in v["streams"]
+        .as_array()
+        .with_context(|| say!("Sin streams", "No streams"))?
+    {
         if s["codec_type"] == "video" {
             let field = |k: &str| s[k].as_str().unwrap_or_default();
             if video.is_none() && s["disposition"]["attached_pic"] == 0 {
@@ -134,7 +143,10 @@ fn parse(bytes: &[u8]) -> Result<Info> {
         if s["codec_type"] == "subtitle" {
             let tag = |k: &str| s["tags"][k].as_str().unwrap_or_default().to_owned();
             subs.push(Sub {
-                tid: s["index"].as_u64().context("Falta índice")? as usize,
+                tid: s["index"]
+                    .as_u64()
+                    .with_context(|| say!("Falta índice", "Missing index"))?
+                    as usize,
                 index: subs.len(),
                 codec: s["codec_name"].as_str().unwrap_or_default().into(),
                 language: s["tags"]["language"].as_str().unwrap_or("und").into(),
@@ -155,7 +167,9 @@ fn parse(bytes: &[u8]) -> Result<Info> {
                 v.split(':')
                     .try_fold(0., |n, x| Some(n * 60. + x.parse::<f64>().ok()?))
             }),
-            tid: s["index"].as_u64().context("Falta índice")? as usize,
+            tid: s["index"]
+                .as_u64()
+                .with_context(|| say!("Falta índice", "Missing index"))? as usize,
             index: tracks.len(),
             start: field("start_time").parse().unwrap_or(0.),
             default: s["disposition"]["default"] == 1,
@@ -170,7 +184,10 @@ fn parse(bytes: &[u8]) -> Result<Info> {
     }
     ensure!(
         video.is_some() || !tracks.is_empty() || !subs.is_empty(),
-        "El archivo no tiene audio ni subtítulos"
+        say!(
+            "El archivo no tiene audio ni subtítulos",
+            "The file has no audio or subtitles"
+        )
     );
     Ok(Info {
         subs,

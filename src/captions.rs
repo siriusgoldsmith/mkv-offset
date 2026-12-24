@@ -424,7 +424,7 @@ pub(super) struct Comparison {
     job: Option<Job<Measure>>,
     pub(super) window: f64,
     pub(super) range: f64,
-    pub(super) cuts: Option<String>,
+    pub(super) cuts: Option<crate::lang::Say>,
 }
 impl Default for Comparison {
     fn default() -> Self {
@@ -598,7 +598,7 @@ impl App {
                 .iter()
                 .map(|s| ((s.from + s.to) / 2., s.offset_ms, Some(s.confidence)))
                 .collect();
-            self.comparison.cuts = Some(crate::cuts::notice(&m.segments));
+            self.comparison.cuts = Some(crate::lang::Say::of(|| crate::cuts::notice(&m.segments)));
         } else if m.r != 1.
             && let Some(c) = &self.slots[1].cues
             && let (Some(first), Some(last)) = (c.list.first(), c.list.last())

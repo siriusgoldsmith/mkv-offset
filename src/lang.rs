@@ -127,7 +127,7 @@ macro_rules! tf {
 }
 macro_rules! say {
     ($($arg:tt)*) => {
-        $crate::lang::Say::of(|| tf!($($arg)*))
+        $crate::lang::Say::of(|| $crate::lang::tf!($($arg)*))
     };
 }
 pub(crate) use {say, t, tf};

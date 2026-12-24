@@ -1,5 +1,6 @@
 //! Crea un MKV nuevo con mkvmerge: lo de A, salvo lo que se quite, más las pistas elegidas de B. No depende de la interfaz.
 //! Lo único que se borra es el temporal propio (`Temp`), y nada se renombra encima de otro archivo.
+use crate::lang::{self, Say, say, t, tf};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -121,15 +122,26 @@ fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 fn parse(data: &[u8], path: PathBuf, size: u64) -> Result<Source> {
-    let v: Value = serde_json::from_slice(data).context("Respuesta inválida de mkvmerge")?;
+    let v: Value = serde_json::from_slice(data).with_context(|| {
+        say!(
+            "Respuesta inválida de mkvmerge",
+            "Invalid response from mkvmerge"
+        )
+    })?;
     ensure!(list(&v["errors"]).is_empty(), "mkvmerge: {}", v["errors"]);
     ensure!(
         !list(&v["tracks"]).is_empty(),
-        "mkvmerge no reconoce {}",
-        path.display()
+        say!(
+            "mkvmerge no reconoce {}",
+            "mkvmerge does not recognize {}",
+            path.display()
+        )
     );
     let mut tracks: Vec<Entry> = vec![];
-    for t in v["tracks"].as_array().context("Sin pistas")? {
+    for t in v["tracks"]
+        .as_array()
+        .with_context(|| say!("Sin pistas", "No tracks"))?
+    {
         let kind = match string(&t["type"]) {
             "audio" => Audio,
             "video" => Video,
@@ -139,7 +151,9 @@ fn parse(data: &[u8], path: PathBuf, size: u64) -> Result<Source> {
         let p = &t["properties"];
         let bytes = &p["tag_number_of_bytes"];
         tracks.push(Entry {
-            id: t["id"].as_u64().context("Falta ID")?,
+            id: t["id"]
+                .as_u64()
+                .with_context(|| say!("Falta ID", "Missing ID"))?,
             kind,
             ordinal: tracks.iter().filter(|x| x.kind == kind).count(),
             codec: string(&t["codec"]).into(),
@@ -200,7 +214,9 @@ fn inspect(tool: &Path, path: &Path, c: &Control) -> Result<Source> {
     let size = fs::metadata(&path)?.len();
     let mut data = vec![];
     let code = c.run(
-        Command::new(tool).arg("-J").arg(&path),
+        Command::new(tool)
+            .args(["--ui-language", lang::current().code(), "-J"])
+            .arg(&path),
         NORMAL_PRIORITY_CLASS,
         |mut out| {
             out.read_to_end(&mut data)?;
@@ -387,7 +403,7 @@ pub fn suggest(a: &Path) -> PathBuf {
         } else {
             format!(" {n}")
         };
-        let path = named(a, &format!(" (sincronizado{number})"));
+        let path = named(a, &tf!(" (sincronizado{number})", " (synced{number})"));
         if fs::symlink_metadata(&path).is_err() {
             return path;
         }
@@ -410,7 +426,9 @@ fn same(a: &Path, b: &Path) -> io::Result<bool> {
         || identity(&File::open(a)?)? == identity(&File::open(b)?)?)
 }
 pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
-    let raw = output.to_str().context("Nombre inválido")?;
+    let raw = output
+        .to_str()
+        .with_context(|| say!("Nombre inválido", "Invalid name"))?;
     let name = raw.rsplit(['\\', '/']).next().unwrap_or_default();
     ensure!(
         !name.is_empty()
@@ -418,7 +436,7 @@ pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
             && !name
                 .chars()
                 .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)),
-        "Nombre de archivo inválido"
+        say!("Nombre de archivo inválido", "Invalid file name")
     );
     let base = name
         .split('.')
@@ -435,7 +453,7 @@ pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
             .any(|p| base
                 .strip_prefix(p)
                 .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))),
-        "Nombre reservado"
+        say!("Nombre reservado", "Reserved name")
     );
     let mut out = output.to_owned();
     if !name.to_ascii_lowercase().ends_with(".mkv") {
@@ -443,16 +461,19 @@ pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
     }
     ensure!(
         out.file_name()
-            .context("Falta nombre")?
+            .with_context(|| say!("Falta nombre", "Missing name"))?
             .encode_wide()
             .count()
             <= 255,
-        "Nombre demasiado largo"
+        say!("Nombre demasiado largo", "Name too long")
     );
     let out = absolute(out)?;
     ensure!(
         out.parent().is_some_and(Path::is_dir),
-        "La carpeta de destino no existe"
+        say!(
+            "La carpeta de destino no existe",
+            "The destination folder does not exist"
+        )
     );
     match fs::symlink_metadata(&out) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(out),
@@ -460,10 +481,17 @@ pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
         Ok(_) => {
             for (letter, path) in [("A", a), ("B", b)] {
                 if same(&out, path).unwrap_or(false) {
-                    bail!("El destino es el archivo {letter}. Elige otro nombre")
+                    bail!(say!(
+                        "El destino es el archivo {letter}. Elige otro nombre",
+                        "The destination is file {letter}. Choose another name"
+                    ))
                 }
             }
-            bail!("Ya existe {}. Elige otro nombre", out.display())
+            bail!(say!(
+                "Ya existe {}. Elige otro nombre",
+                "{} already exists. Choose another name",
+                out.display()
+            ))
         }
     }
 }
@@ -512,7 +540,13 @@ impl Temp {
             .create_new(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .open(&path)
-            .with_context(|| format!("No se puede escribir en {}", dir.display()))?;
+            .with_context(|| {
+                say!(
+                    "No se puede escribir en {}",
+                    "Cannot write to {}",
+                    dir.display()
+                )
+            })?;
         let mut temp = Self {
             path,
             id: None,
@@ -552,7 +586,10 @@ impl Temp {
             if id.is_err() && retry(start) {
                 continue;
             }
-            ensure!(Some(id?) == self.id, "Cambió el temporal");
+            ensure!(
+                Some(id?) == self.id,
+                say!("Cambió el temporal", "The temporary file changed")
+            );
             if unsafe { MoveFileExW(wide(&self.path).as_ptr(), wide(&path).as_ptr(), 0) } != 0 {
                 self.armed = false;
                 return Ok(dest);
@@ -618,12 +655,9 @@ impl Drop for Temp {
 pub enum State {
     Working(u8),
     Checking,
-    Done {
-        path: PathBuf,
-        warnings: Vec<String>,
-    },
+    Done { path: PathBuf, warnings: Vec<Say> },
     Cancelled,
-    Failed(String),
+    Failed(Say),
 }
 struct Control {
     state: Mutex<State>,
@@ -663,7 +697,10 @@ impl Control {
         }
     }
     fn check(&self) -> Result<()> {
-        ensure!(!self.process.lock().unwrap().0, "Cancelado");
+        ensure!(
+            !self.process.lock().unwrap().0,
+            say!("Cancelado", "Cancelled")
+        );
         Ok(())
     }
     fn cancel(&self) {
@@ -690,13 +727,15 @@ impl Control {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .context("No se pudo iniciar mkvmerge")?;
+            .with_context(|| say!("No se pudo iniciar mkvmerge", "Could not start mkvmerge"))?;
         let out = child.stdout.take().unwrap();
         if unsafe { AssignProcessToJobObject(group.as_raw_handle(), child.as_raw_handle()) } == 0 {
             let e = io::Error::last_os_error();
             let _ = child.kill();
             let _ = child.wait();
-            return Err(e).context("No se pudo proteger mkvmerge");
+            return Err(e).with_context(|| {
+                say!("No se pudo proteger mkvmerge", "Could not protect mkvmerge")
+            });
         }
         {
             let mut p = self.process.lock().unwrap();
@@ -757,7 +796,7 @@ impl Job {
         let ended = self.worker.as_ref().is_none_or(JoinHandle::is_finished);
         match self.control.state.lock().unwrap().clone() {
             State::Working(_) | State::Checking if ended => {
-                State::Failed("Proceso interrumpido".into())
+                State::Failed(say!("Proceso interrumpido", "Process interrupted"))
             }
             state => state,
         }
@@ -789,38 +828,63 @@ impl Drop for Job {
     }
 }
 pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
-    ensure!(!plan.tracks.is_empty(), "Elige alguna pista");
+    ensure!(
+        !plan.tracks.is_empty(),
+        say!("Elige alguna pista", "Choose a track")
+    );
     let mut defaults = vec![];
     for (i, t) in plan.tracks.iter().enumerate() {
-        let kind = plan.b.entry(t.id).context("Pista inexistente")?.kind;
-        ensure!(matches!(kind, Audio | Subtitle), "Solo audio o subtítulos");
+        let kind = plan
+            .b
+            .entry(t.id)
+            .with_context(|| say!("Pista inexistente", "No such track"))?
+            .kind;
+        ensure!(
+            matches!(kind, Audio | Subtitle),
+            say!("Solo audio o subtítulos", "Audio or subtitles only")
+        );
         ensure!(
             !plan.tracks[..i].iter().any(|x| x.id == t.id),
-            "Pista repetida"
+            say!("Pista repetida", "Repeated track")
         );
         ensure!(
             kind != Audio || plan.sync.ratio.is_none(),
-            "Estirar los tiempos del audio lo daña. Conviértelo antes con el comando de ffmpeg que muestra el programa"
+            say!(
+                "Estirar los tiempos del audio lo daña. Conviértelo antes con el comando de ffmpeg que muestra el programa",
+                "Stretching audio timestamps damages it. Convert it first with the ffmpeg command the program shows"
+            )
         );
         if t.default {
             ensure!(
                 !defaults.contains(&kind),
-                "Solo una predeterminada por tipo"
+                say!(
+                    "Solo una predeterminada por tipo",
+                    "Only one default track per type"
+                )
             );
             defaults.push(kind)
         }
     }
     for (i, id) in plan.without.iter().enumerate() {
-        let t = plan.a.entry(*id).context("Pista inexistente en A")?;
+        let t = plan
+            .a
+            .entry(*id)
+            .with_context(|| say!("Pista inexistente en A", "No such track in A"))?;
         ensure!(
             matches!(t.kind, Audio | Subtitle),
-            "De A solo se quitan audios o subtítulos"
+            say!(
+                "De A solo se quitan audios o subtítulos",
+                "Only audio or subtitles can be removed from A"
+            )
         );
-        ensure!(!plan.without[..i].contains(id), "Pista de A repetida");
+        ensure!(
+            !plan.without[..i].contains(id),
+            say!("Pista de A repetida", "Repeated track from A")
+        );
     }
     ensure!(
         plan.sync.ratio.is_none_or(|(n, d)| n > 0 && d > 0),
-        "Razón inválida"
+        say!("Razón inválida", "Invalid ratio")
     );
     plan.a.path = absolute(&plan.a.path)?;
     plan.b.path = absolute(&plan.b.path)?;
@@ -828,7 +892,10 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
     static HANDLER: OnceLock<bool> = OnceLock::new();
     ensure!(
         *HANDLER.get_or_init(|| unsafe { SetConsoleCtrlHandler(Some(close_console), 1) != 0 }),
-        "No se pudo proteger el cierre de consola"
+        say!(
+            "No se pudo proteger el cierre de consola",
+            "Could not handle closing the console"
+        )
     );
     let control = Arc::new(Control::new());
     {
@@ -844,7 +911,7 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
         c.set(match result {
             Ok(done) => done,
             Err(_) if c.check().is_err() => State::Cancelled,
-            Err(e) => State::Failed(format!("{e:#}")),
+            Err(e) => State::Failed(Say::of(|| format!("{e:#}"))),
         });
     })?;
     Ok(Job {
@@ -861,24 +928,29 @@ fn work(tool: &Path, p: &Plan, c: &Control, space: fn(&Path) -> Option<u64>) -> 
     for (letter, s) in [("A", &p.a), ("B", &p.b)] {
         ensure!(
             fs::metadata(&s.path)?.len() == s.size,
-            "{letter} cambió después de leer sus pistas. Cierra esta ventana y pulsa «Crear MKV…» de nuevo"
+            say!(
+                "{letter} cambió después de leer sus pistas. Cierra esta ventana y pulsa «Crear MKV…» de nuevo",
+                "{letter} changed after its tracks were read. Close this window and click \"Create MKV…\" again"
+            )
         )
     }
     let mut temp = Temp::new(out.parent().unwrap())?;
     if let Some(bytes) = space(temp.path.parent().unwrap())
         && bytes < needed(p)
     {
-        bail!(
+        bail!(say!(
             "Falta espacio en el disco de destino: libera al menos {:.1} GB",
+            "Not enough space on the destination drive: free up at least {:.1} GB",
             ((needed(p) - bytes) as f64 / 1e8).ceil() / 10.
-        )
+        ))
     }
     let result = build(tool, p, c, &out, &mut temp);
     if let Err(e) = &result
         && !temp.discard()
     {
-        return Ok(State::Failed(format!(
+        return Ok(State::Failed(say!(
             "{e:#}. No se pudo borrar el archivo temporal {}: bórralo a mano",
+            "{e:#}. Could not delete the temporary file {}: delete it yourself",
             temp.path.display()
         )));
     }
@@ -889,7 +961,9 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     let mut errors = vec![];
     let mut percent = 0;
     let code = c.run(
-        Command::new(tool).args(arguments(p, &temp.path)),
+        Command::new(tool)
+            .args(["--ui-language", lang::current().code()])
+            .args(arguments(p, &temp.path)),
         BELOW_NORMAL_PRIORITY_CLASS,
         |out| {
             for line in BufReader::new(out).split(b'\n') {
@@ -904,7 +978,7 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
                     percent = progress;
                     c.set(State::Working(progress))
                 } else if let Some(w) = line.strip_prefix("#GUI#warning ") {
-                    warnings.push(w.to_owned())
+                    warnings.push(Say::of(|| w.to_owned()))
                 } else if let Some(e) = line.strip_prefix("#GUI#error ") {
                     errors.push(e.to_owned())
                 }
@@ -915,20 +989,33 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     c.check()?;
     ensure!(
         matches!(code, 0 | 1),
-        "mkvmerge ({code}): {}",
-        if errors.is_empty() {
-            "terminó sin explicar el error".into()
-        } else {
-            errors.join("\n")
-        }
+        say!(
+            "mkvmerge ({code}): {}",
+            "mkvmerge ({code}): {}",
+            if errors.is_empty() {
+                t!(
+                    "terminó sin explicar el error",
+                    "ended without explaining the error"
+                )
+                .into()
+            } else {
+                errors.join("\n")
+            }
+        )
     );
     // Windows también da código 1 a un proceso que alguien cerró a la fuerza.
     ensure!(
         percent == 100 && (code == 0 || !warnings.is_empty()),
-        "mkvmerge se cerró antes de terminar"
+        say!(
+            "mkvmerge se cerró antes de terminar",
+            "mkvmerge closed before finishing"
+        )
     );
     c.set(State::Checking);
-    ensure!(fs::metadata(&temp.path)?.len() > 0, "MKV vacío");
+    ensure!(
+        fs::metadata(&temp.path)?.len() > 0,
+        say!("MKV vacío", "Empty MKV")
+    );
     let result = inspect(tool, &temp.path, c)?;
     let expected = p
         .kept()
@@ -938,50 +1025,69 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
         result.tracks.iter().map(|t| t.kind).eq(expected)
             && result.attachments >= p.a.attachments
             && result.chapters >= p.a.chapters,
-        "El MKV no conserva las pistas, capítulos o adjuntos esperados"
+        say!(
+            "El MKV no conserva las pistas, capítulos o adjuntos esperados",
+            "The MKV is missing expected tracks, chapters or attachments"
+        )
     );
     if let (Some(a), Some(b)) = (p.a.duration, result.duration)
         && b < a - 1.
     {
-        warnings.push(format!(
+        warnings.push(say!(
             "El archivo nuevo dura {b:.0} s y A declara {a:.0} s: {}",
+            "The new file lasts {b:.0} s and A declares {a:.0} s: {}",
             if p.without.is_empty() {
-                "comprueba que A esté completo"
+                t!("comprueba que A esté completo", "check that A is complete")
             } else {
-                "si no es por las pistas quitadas, comprueba que A esté completo"
+                t!(
+                    "si no es por las pistas quitadas, comprueba que A esté completo",
+                    "if the removed tracks are not the reason, check that A is complete"
+                )
             }
         ))
     }
     let path = temp.publish(out, c)?;
     if path != out {
-        warnings.push(format!(
+        warnings.push(say!(
             "El destino ya existía. Se guardó como {}",
+            "The destination already existed. Saved as {}",
             path.display()
         ))
     }
     Ok(State::Done { path, warnings })
 }
-const USAGE: &str = "Uso: mkv-offset remux A.mkv B.mkv --offset 2500 [--ratio 25025/24000] --tracks a:0,s:1 [--drop a:1,s:0] -o salida.mkv";
+fn usage() -> Say {
+    say!(
+        "Uso: mkv-offset remux A.mkv B.mkv --offset 2500 [--ratio 25025/24000] --tracks a:0,s:1 [--drop a:1,s:0] -o salida.mkv",
+        "Usage: mkv-offset remux A.mkv B.mkv --offset 2500 [--ratio 25025/24000] --tracks a:0,s:1 [--drop a:1,s:0] -o output.mkv"
+    )
+}
 /// Pistas escritas como a:0,s:1.
 fn pick<'a>(source: &'a Source, names: &str) -> Result<Vec<&'a Entry>> {
     let one = |name: &str| {
-        let (k, n) = name.split_once(':').context(USAGE)?;
+        let (k, n) = name.split_once(':').with_context(usage)?;
         let kind = match k {
             "a" => Audio,
             "s" => Subtitle,
-            _ => bail!("{USAGE}"),
+            _ => bail!(usage()),
         };
-        let n = n.parse::<usize>().context(USAGE)?;
+        let n = n.parse::<usize>().with_context(usage)?;
         source
             .tracks
             .iter()
             .find(|t| t.kind == kind && t.ordinal == n)
-            .with_context(|| format!("Pista inexistente: {name} en {}", source.path.display()))
+            .with_context(|| {
+                say!(
+                    "Pista inexistente: {name} en {}",
+                    "No such track: {name} in {}",
+                    source.path.display()
+                )
+            })
     };
     names.split(',').map(one).collect()
 }
 pub fn cli(args: &[String]) -> Result<()> {
-    ensure!(matches!(args.len(), 9 | 11 | 13), "{USAGE}");
+    ensure!(matches!(args.len(), 9 | 11 | 13), usage());
     let mut opts = std::collections::HashMap::new();
     for pair in args[3..].as_chunks::<2>().0 {
         let k = pair[0].as_str();
@@ -989,31 +1095,34 @@ pub fn cli(args: &[String]) -> Result<()> {
             matches!(k, "--offset" | "--ratio" | "--tracks" | "--drop" | "-o")
                 && !pair[1].is_empty()
                 && opts.insert(k, pair[1].as_str()).is_none(),
-            "{USAGE}"
+            usage()
         );
     }
     let ms = opts
         .get("--offset")
-        .context(USAGE)?
+        .with_context(usage)?
         .parse::<f64>()
-        .context(USAGE)?
+        .with_context(usage)?
         .round();
-    ensure!(
-        (i64::MIN as f64..-(i64::MIN as f64)).contains(&ms),
-        "{USAGE}"
-    );
+    ensure!((i64::MIN as f64..-(i64::MIN as f64)).contains(&ms), usage());
     let ms = ms as i64;
     let ratio = if let Some(r) = opts.get("--ratio") {
-        let (n, d) = r.split_once('/').context(USAGE)?;
-        Some((n.parse().context(USAGE)?, d.parse().context(USAGE)?))
+        let (n, d) = r.split_once('/').with_context(usage)?;
+        Some((
+            n.parse().with_context(usage)?,
+            d.parse().with_context(usage)?,
+        ))
     } else {
         None
     };
-    let output = PathBuf::from(opts.get("-o").context(USAGE)?);
-    let names = opts.get("--tracks").context(USAGE)?;
-    let tool = find().context(
-        "No se encontró mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe",
-    )?;
+    let output = PathBuf::from(opts.get("-o").with_context(usage)?);
+    let names = opts.get("--tracks").with_context(usage)?;
+    let tool = find().with_context(|| {
+        say!(
+            "No se encontró mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe",
+            "mkvmerge was not found. Install MKVToolNix or put mkvmerge.exe next to mkv-offset.exe"
+        )
+    })?;
     let a = identify(&tool, Path::new(&args[1]))?;
     let b = identify(&tool, Path::new(&args[2]))?;
     let tracks: Vec<_> = pick(&b, names)?
@@ -1043,18 +1152,19 @@ pub fn cli(args: &[String]) -> Result<()> {
     )?;
     loop {
         match job.state() {
-            State::Working(v) => eprint!("\rAvance: {v:3}%"),
-            State::Checking => eprint!("\rComprobando…"),
+            State::Working(v) => eprint!("{}", tf!("\rAvance: {v:3}%", "\rProgress: {v:3}%")),
+            State::Checking => eprint!("{}", t!("\rComprobando…", "\rChecking…     ")),
             State::Done { path, warnings } => {
-                eprintln!("\rCompletado   ");
+                eprintln!("{}", t!("\rCompletado   ", "\rDone          "));
+                let warnings: Vec<_> = warnings.iter().map(Say::to_string).collect();
                 println!(
                     "{}",
                     json!({"output":path,"offset_ms":ms,"tracks":ids,"warnings":warnings})
                 );
                 return Ok(());
             }
-            State::Failed(e) => bail!("{e}"),
-            State::Cancelled => bail!("Cancelado"),
+            State::Failed(e) => bail!(e),
+            State::Cancelled => bail!(say!("Cancelado", "Cancelled")),
         }
         thread::sleep(Duration::from_millis(100))
     }
@@ -1136,7 +1246,7 @@ mod tests {
         };
         assert_eq!(ids("s:0,a:0").unwrap(), [9, 3]);
         for wrong in ["", "a", "a:", "a:x", "v:0", "a:0,", "a:0;s:0", "a:0, s:0"] {
-            assert_eq!(ids(wrong).unwrap_err(), USAGE, "{wrong}");
+            assert_eq!(ids(wrong).unwrap_err(), *usage(), "{wrong}");
         }
         assert!(ids("a:1").unwrap_err().contains("a:1 en"));
         // Lo que no se puede quitar de A.
@@ -1156,6 +1266,18 @@ mod tests {
         assert!(refuse(&[5]).contains("inexistente en A"));
         assert!(refuse(&[0]).contains("solo se quitan"));
         assert!(refuse(&[3, 3]).contains("repetida"));
+    }
+    #[test]
+    fn errores_en_ingles() {
+        let e = parse(b"nada", "A.mkv".into(), 1).unwrap_err();
+        let State::Failed(kept) = State::Failed(Say::of(|| format!("{e:#}"))) else {
+            unreachable!()
+        };
+        assert!(kept.starts_with("Respuesta inválida de mkvmerge: "));
+        lang::with(lang::Lang::En, || {
+            assert!(kept.starts_with("Invalid response from mkvmerge: "));
+            assert!(usage().ends_with("-o output.mkv"));
+        });
     }
     #[test]
     fn opciones() {

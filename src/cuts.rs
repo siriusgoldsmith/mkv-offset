@@ -2,6 +2,7 @@
 use crate::{
     align::{auto_align, drift_fit, flatten, needed},
     decode::{Audio, Progress},
+    lang::{Say, say, t, tf},
     subs::Segment,
 };
 use anyhow::{Result, ensure};
@@ -60,7 +61,7 @@ pub enum Outcome {
     Cuts(Vec<Segment>, bool),
     /// El offset cambia de a poco: es una velocidad, aunque no sea de las conocidas.
     Drift,
-    Unclear(String),
+    Unclear(Say),
 }
 /// Asegura que esté decodificado un intervalo del lado 0 (A) o 1 (B).
 pub type Load<'a> = &'a mut dyn FnMut(usize, &mut Audio, (f64, f64)) -> Result<()>;
@@ -104,7 +105,10 @@ impl<'a> Finder<'a> {
         }
     }
     fn tick(&mut self) -> Result<()> {
-        ensure!(!self.progress.cancel.load(Relaxed), "Cancelado");
+        ensure!(
+            !self.progress.cancel.load(Relaxed),
+            say!("Cancelado", "Cancelled")
+        );
         self.done += 1.;
         let percent = 100. * self.done / self.total.max(self.done + 1.);
         // Al aparecer más cortes crece el total: el avance nunca retrocede.
@@ -142,8 +146,9 @@ impl<'a> Finder<'a> {
                 None => match self.measure(t, 1., d)? {
                     Some((d, c)) => (t, d, c),
                     None => {
-                        return Ok(Outcome::Unclear(format!(
+                        return Ok(Outcome::Unclear(say!(
                             "El punto de {} no coincide con el audio: mídelo con Auto-alinear",
+                            "The point at {} does not match the audio: measure it with Auto-align",
                             clock(t)
                         )));
                     }
@@ -160,23 +165,28 @@ impl<'a> Finder<'a> {
                 Ok(()) => {}
                 Err(Stop::Drift) => drift = true,
                 Err(Stop::Unclear(t)) => {
-                    return Ok(Outcome::Unclear(format!(
+                    return Ok(Outcome::Unclear(say!(
                         "El offset cambia entre los puntos, pero cerca de {} no hay coincidencia clara: fija más puntos por ahí",
+                        "The offset changes between the points, but there is no clear match near {}: add more points there",
                         clock(t)
                     )));
                 }
             }
         }
         if drift && !changes.is_empty() {
-            return Ok(Outcome::Unclear(
-                "Cambian la velocidad y el offset a la vez: fija más puntos en cada parte".into(),
-            ));
+            return Ok(Outcome::Unclear(say!(
+                "Cambian la velocidad y el offset a la vez: fija más puntos en cada parte",
+                "Both the speed and the offset change: add more points in each part"
+            )));
         }
         if changes.is_empty() {
             return Ok(if drift {
                 Outcome::Drift
             } else {
-                Outcome::Unclear("Los puntos difieren, pero no se encontró un corte: mídelos de nuevo con Auto-alinear".into())
+                Outcome::Unclear(say!(
+                    "Los puntos difieren, pero no se encontró un corte: mídelos de nuevo con Auto-alinear",
+                    "The points differ, but no cut was found: measure them again with Auto-align"
+                ))
             });
         }
         let confidence = firm.iter().map(|p| p.2).fold(1., f64::min);
@@ -442,22 +452,24 @@ pub fn notice(segments: &[Segment]) -> String {
         .enumerate()
         .map(|(i, s)| {
             let time = if i + 1 == segments.len() {
-                "después".to_owned()
+                t!("después", "after that").to_owned()
             } else {
-                format!("hasta {}", clock(s.to))
+                tf!("hasta {}", "until {}", clock(s.to))
             };
             format!("{:+.0} ms {time}", s.offset_ms)
         })
         .collect::<Vec<_>>()
         .join(", ");
-    format!(
-        "El offset cambia: {parts}. Son versiones con cortes distintos: un solo offset no sirve"
+    tf!(
+        "El offset cambia: {parts}. Son versiones con cortes distintos: un solo offset no sirve",
+        "The offset changes: {parts}. The versions have different cuts: a single offset will not work"
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::{self, Lang};
     fn noise(seconds: usize, mut seed: u32) -> Vec<i16> {
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -535,6 +547,20 @@ mod tests {
         assert!(
             notice(&s)
                 .contains("+2000 ms hasta 00:03:20, +5000 ms hasta 00:06:41, +4000 ms después")
+        );
+    }
+    #[test]
+    fn notice_in_english() {
+        let part = |from, to, offset_ms| Segment {
+            from,
+            to,
+            offset_ms,
+            confidence: 0.9,
+        };
+        let s = [part(0., 200., 2000.), part(200., 600., -5000.)];
+        assert_eq!(
+            lang::with(Lang::En, || notice(&s)),
+            "The offset changes: +2000 ms until 00:03:20, -5000 ms after that. The versions have different cuts: a single offset will not work"
         );
     }
     #[test]
