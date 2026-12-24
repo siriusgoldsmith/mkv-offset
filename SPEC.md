@@ -73,7 +73,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
   - Con zoom alto (menos de ~3 s visibles) superponer la forma de onda (envolvente min/max) sobre cada espectrograma
     para precisión de milisegundos.
   - Textura generada solo para el rango visible al ancho en píxeles del área (máximo de las columnas que caen en cada
-    píxel); regenerar solo cuando cambien vista, offset o datos. Mapa de color tipo magma/inferno.
+    píxel); regenerar solo cuando cambien vista, offset, datos o tema. Mapa de color según el tema (ver «Temas»).
 - Controles de offset: campo numérico en ms editable, botones ±1 ms, ±10 ms, ±100 ms y ±1 fotograma (fps seleccionable:
   23.976, 24, 25, 29.97), teclas ←/→ (1 ms), Shift (10 ms), Ctrl (1 fotograma). Botón "0".
 - **Auto-alinear**: usa el centro de la vista como `centro_a`; parámetros ventana y rango de búsqueda. Corre en un
@@ -97,17 +97,27 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
 - El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
 - La ventana Crear MKV mide 694×440, menos si no cabe, con el pie siempre abajo.
-- `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados.
+- El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el link a GitHub. Ambos llegan al margen derecho del panel.
+- `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados y entre temas.
+
+### Temas
+
+- `theme.rs`: una `Palette` por tema, con los colores nombrados por función. Se obtiene del tema activo con `palette(ui)`; no hay colores sueltos en la interfaz.
+- Claro al abrir, sin mirar el tema de Windows. Lo elegido va a `%LOCALAPPDATA%\mkv-offset\ajustes.json`, `{"oscuro":true}`, escrito aparte y renombrado. Si falta, está dañado o no se puede escribir: claro y sin avisar. La barra de título sigue al tema.
+- Todo texto de color llega a contraste 4,5:1 sobre los fondos donde aparece (`contraste`). La letra A o B lleva en claro un recuadro del color del carril, porque detrás puede estar lo más oscuro del espectrograma.
+- Espectrograma: magma en oscuro. En claro, del color del carril (silencio) a morado casi negro (fuerte), con luminosidad siempre decreciente.
+- No cambian con el tema la imagen del video, el subtítulo dibujado encima ni el aviso sobre la imagen.
+- El link lo abre `follow_links` con ShellExecute, sin la feature `links` de eframe (28 paquetes más). **Copiar** sí necesita la feature `clipboard`: sin ella el texto no sale del programa.
 
 ### Vistas de los carriles
 
-El selector **Vista** y la tecla **V** sin foco cambian ambos carriles en orden Espectrograma, Onda y Transitorios. Todos conservan las franjas de análisis pendiente y las mismas interacciones. Espectrograma es la vista inicial y mantiene la paleta magma y la onda para ventanas menores de 3 s.
+El selector **Vista** y la tecla **V** sin foco cambian ambos carriles en orden Espectrograma, Onda y Transitorios. Todos conservan las franjas de análisis pendiente y las mismas interacciones. Espectrograma es la vista inicial y mantiene su paleta y la onda para ventanas menores de 3 s.
 
 - Onda usa extremos tenues y RMS intenso por píxel. Solo aquí se activa la elección entre dB (inicial, simétrico desde −60 dBFS en el centro hasta 0 dBFS en los bordes) y Lineal. Con hasta cuatro muestras por píxel se conectan las muestras.
 - Transitorios suma los incrementos positivos de las 128 bandas u8 entre columnas consecutivas de 10 ms. Sin vecino anterior, la primera columna vale cero. Al completarse la pareja se actualiza el borde. Se dibujan barras con el máximo por píxel dividido por el máximo visible analizado del carril, con denominador mínimo de 512.
-- En ambas vistas nuevas, **Superponer** añade el contorno semitransparente del otro carril. A usa ACCENT y B usa GOLD. En el tiempo T de A se consulta B en T − offset_ms/1000.
+- En ambas vistas nuevas, **Superponer** añade el contorno semitransparente del otro carril. A y B usan los colores `a` y `b` de la paleta. En el tiempo T de A se consulta B en T − offset_ms/1000.
 - El hilo de análisis resume cada grupo de 80 muestras y construye una pirámide ×4 de mínimos, máximos, sumas de cuadrados y máximos de flujo. El RMS se calcula al final con el número real de muestras. Los extremos parciales se consultan en PCM.
-- Cada carril guarda textura y contorno por inicio local, duración visible, ancho físico y opciones de vista. Un tramo recibido invalida ambos recursos de su pista. La composición posterior usa el contorno actualizado del vecino sin regenerar la textura base del otro carril.
+- Cada carril guarda textura y contorno por inicio local, duración visible, ancho físico, opciones de vista y tema. Un tramo recibido invalida ambos recursos de su pista. La composición posterior usa el contorno actualizado del vecino sin regenerar la textura base del otro carril.
 
 ## Modo sin interfaz (para pruebas automáticas)
 

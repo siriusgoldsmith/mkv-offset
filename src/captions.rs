@@ -280,7 +280,8 @@ impl Slot {
             .on_hover_text("Reintentar subtítulos")
             .clicked();
         let error = RichText::new(&self.captions.error);
-        brief(ui, error.color(Color32::LIGHT_RED));
+        let color = palette(ui).error;
+        brief(ui, error.color(color));
         if retry {
             self.select_sub(self.sub);
         }
@@ -355,8 +356,10 @@ impl Slot {
         }
         p.galley(pos, g, Color32::WHITE);
     }
-    fn blocks(&self, ui: &mut Ui, r: Rect, left: f64, span: f64, color: Color32, overlay: bool) {
+    fn blocks(&self, ui: &mut Ui, r: Rect, left: f64, span: f64, side: usize, overlay: bool) {
         let Some(c) = &self.cues else { return };
+        let look = palette(ui);
+        let color = look.side(side);
         let p = ui.painter_at(r);
         let scale = r.width() as f64 / span;
         let density = ui.ctx().pixels_per_point();
@@ -371,7 +374,7 @@ impl Slot {
                 p.rect_filled(
                     rect,
                     0.,
-                    color.gamma_multiply(if overlay { 0.17 } else { 0.78 }),
+                    color.gamma_multiply(if overlay { 0.17 } else { look.block }),
                 );
                 if overlay {
                     return;
@@ -385,7 +388,7 @@ impl Slot {
                         Align2::LEFT_CENTER,
                         l.text.replace('\n', " "),
                         FontId::proportional(14.),
-                        Color32::BLACK,
+                        look.on_main,
                     );
                 }
             });
@@ -485,11 +488,11 @@ impl App {
         let mut band = lanes[0];
         let local = left - self.offset / 1000.;
         if self.view.overlay {
-            b.blocks(ui, band, local, self.span, GOLD, true);
+            b.blocks(ui, band, local, self.span, 1, true);
         }
         band.set_top(band.bottom() - band.height() * 0.28);
-        a.blocks(ui, band, left, self.span, ACCENT, false);
-        b.blocks(ui, lanes[1], local, self.span, GOLD, false);
+        a.blocks(ui, band, left, self.span, 0, false);
+        b.blocks(ui, lanes[1], local, self.span, 1, false);
     }
     pub(super) fn can_mark(&self) -> bool {
         if self.sub_mode() {

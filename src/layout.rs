@@ -61,7 +61,7 @@ pub(super) fn bar(ui: &mut Ui, bar: ProgressBar, width: f32, text: &str) -> Resp
     let wrap = Some(TextWrapMode::Truncate);
     let g = WidgetText::from(text).into_galley(ui, wrap, width - 12., TextStyle::Body);
     let pos = r.rect.center() - g.size() / 2.;
-    ui.painter().galley(pos, g, Color32::WHITE);
+    ui.painter().galley(pos, g, palette(ui).ink);
     r.on_hover_text(text)
 }
 pub(super) fn rule(ui: &mut Ui) {
@@ -87,12 +87,13 @@ pub(super) fn outside(first: f64, last: f64) -> String {
     format!("Fuera del video ({first} – {last})")
 }
 /// Recuadro con la proporción del video, haya imagen o no, y una línea fija debajo.
-/// El aviso va dentro: al centro o, con imagen, arriba. Devuelve dónde quedó la imagen.
+/// El aviso va dentro: al centro o, con imagen, arriba y con los mismos colores en ambos temas.
+/// Devuelve dónde quedó la imagen.
 pub(super) fn picture(
     ui: &mut Ui,
     video: Option<&crate::probe::Video>,
     image: Option<(TextureId, f64)>,
-    color: Color32,
+    warn: bool,
     note: &str,
 ) -> Option<Rect> {
     let ratio = video
@@ -105,6 +106,12 @@ pub(super) fn picture(
     let width = ui.available_width();
     let (rect, r) = ui.allocate_exact_size(vec2(width, width / ratio), Sense::hover());
     let p = ui.painter_at(rect);
+    let look = if image.is_some() {
+        theme::DARK
+    } else {
+        palette(ui)
+    };
+    let color = if warn { look.b } else { look.muted };
     if let Some((id, _)) = image {
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         p.image(id, rect, uv, Color32::WHITE);
@@ -120,7 +127,7 @@ pub(super) fn picture(
             r.on_hover_text(note);
         }
     } else {
-        p.rect_filled(rect, 3., Color32::from_rgb(13, 14, 21));
+        p.rect_filled(rect, 3., look.lane);
         let font = FontId::proportional(14.);
         let mut job =
             eframe::egui::text::LayoutJob::simple(note.to_owned(), font, color, width - 16.);

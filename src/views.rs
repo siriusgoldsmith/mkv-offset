@@ -175,12 +175,8 @@ fn amplitude(v: f32, linear: bool) -> f32 {
         v.signum() * (1. + v.abs().max(0.001).log10() / 3.).clamp(0., 1.)
     }
 }
-pub(super) fn stripe(x: usize, y: usize) -> Color32 {
-    if (x + y) % 12 < 3 {
-        Color32::from_rgb(65, 76, 94)
-    } else {
-        Color32::from_rgb(25, 31, 44)
-    }
+pub(super) fn stripe(colors: [Color32; 2], x: usize, y: usize) -> Color32 {
+    colors[usize::from((x + y) % 12 >= 3)]
 }
 const H: usize = 256;
 enum Pixel {
@@ -218,13 +214,16 @@ fn pixel(slot: &Slot, a: &Audio, l: usize, h: usize, wave: bool) -> Pixel {
     }
     Pixel::Data(s, h - l)
 }
-pub(super) type Key = (f64, f64, usize, View);
+// El último dice si es el tema oscuro: al cambiarlo se rehacen textura y contorno.
+pub(super) type Key = (f64, f64, usize, View, bool);
 pub(super) fn render(
     slot: &Slot,
     a: &Audio,
-    (left, span, w, view): Key,
-    color: Color32,
+    (left, span, w, view, dark): Key,
+    side: usize,
 ) -> (ColorImage, Option<ColorImage>) {
+    let look = Palette::new(dark);
+    let color = look.side(side);
     let wave = view.mode == Mode::Wave;
     let step = span * 8000. / w as f64;
     let start = (left - a.start) * 8000.;
@@ -261,7 +260,7 @@ pub(super) fn render(
         let Pixel::Data(s, n) = col else {
             if matches!(col, Pixel::Missing) {
                 for j in 0..H {
-                    image[(x, j)] = stripe(x, j / 2);
+                    image[(x, j)] = stripe(look.stripes, x, j / 2);
                 }
             }
             last = None;
@@ -417,9 +416,10 @@ mod tests {
                     let id = slot.texture.as_ref().unwrap().1.id();
                     let delta = &out.textures_delta.set[&id][0];
                     let ImageData::Color(img) = &delta.image;
-                    assert_eq!(img[(12, 0)], stripe(12, 0));
-                    assert_eq!(img[(16, 0)], stripe(16, 0));
-                    assert_ne!(img[(img.width() - 8, 0)], stripe(img.width() - 8, 0));
+                    let stripe = |x| stripe(theme::DARK.stripes, x, 0);
+                    assert_eq!(img[(12, 0)], stripe(12));
+                    assert_eq!(img[(16, 0)], stripe(16));
+                    assert_ne!(img[(img.width() - 8, 0)], stripe(img.width() - 8));
                     assert_eq!(slot.contour.is_some(), overlay && mode != Mode::Spectrum);
                 }
                 out.textures_delta.clear();
@@ -433,6 +433,37 @@ mod tests {
                 .each_ref()
                 .map(|s| s.contour.as_ref().unwrap().id())
         };
+        // Cambiar de tema rehace textura y contorno de ambos carriles, una sola vez.
+        let bases = |app: &App| {
+            app.slots
+                .each_ref()
+                .map(|s| s.texture.as_ref().unwrap().1.id())
+        };
+        let before = (bases(&app), ids(&app));
+        theme::install(&ctx, false);
+        let mut out = frame(&mut app);
+        for i in 0..2 {
+            let (base, line) = (bases(&app)[i], ids(&app)[i]);
+            assert!(base != before.0[i] && line != before.1[i]);
+            let ImageData::Color(img) = &out.textures_delta.set[&base][0].image;
+            assert_eq!(img[(12, 0)], theme::LIGHT.stripes[0]);
+            let ImageData::Color(img) = &out.textures_delta.set[&line][0].image;
+            let ghost = theme::LIGHT.side(i).gamma_multiply(0.65);
+            assert!(img.pixels.contains(&ghost));
+        }
+        out.textures_delta.clear();
+        let mut cached = frame(&mut app);
+        assert!(cached.textures_delta.set.is_empty());
+        cached.textures_delta.clear();
+        // El espectrograma también.
+        app.view.mode = Mode::Spectrum;
+        frame(&mut app).textures_delta.clear();
+        let light = bases(&app);
+        theme::install(&ctx, true);
+        frame(&mut app).textures_delta.clear();
+        assert!((0..2).all(|i| bases(&app)[i] != light[i]));
+        app.view.mode = Mode::Flux;
+        frame(&mut app).textures_delta.clear();
         let old = ids(&app);
         app.offset = 500.;
         frame(&mut app).textures_delta.clear();

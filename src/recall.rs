@@ -163,7 +163,8 @@ impl App {
                 .on_hover_text("Vuelve a 0 ms sin puntos y borra lo guardado de este par")
                 .clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                brief(ui, RichText::new(text).color(ACCENT))
+                let color = palette(ui).a;
+                brief(ui, RichText::new(text).color(color))
             });
         });
         if hide {

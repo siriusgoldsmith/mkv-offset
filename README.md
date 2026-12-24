@@ -16,13 +16,15 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los mensajes de la medición salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
 
+Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor.
+
 ### Reglas y reproducción
 
 La regla superior indica el tiempo de A. La franja entre los carriles indica el de B. Cada cuadrícula termina en su propio carril. Al arrastrar B, sus marcas se desplazan con la onda. El cursor muestra ambos tiempos y la línea central es el cabezal. Con un offset de −9433,43 ms, cuando A marca 10 s, B marca 19,43343 s.
 
 Pulsa **Reproducir** o **Espacio** para empezar en el centro. **Pausa** o **Espacio** conservan la posición. El atajo funciona cuando ningún control tiene el foco. Para buscar durante la escucha, arrastra A, usa la rueda o elige **Ir a**. Al ajustar el offset con el ratón, los botones o las flechas, la app espera 150 ms desde el último cambio y vuelve a abrir solo B.
 
-**Repetir tramo** (tecla **R**) reproduce en bucle unos segundos alrededor del centro: 3 s, ajustable de 1 a 10 s al lado del botón. La vista queda quieta y una línea blanca recorre el tramo marcado. El audio ya decodificado se reutiliza en cada vuelta, así que puedes arrastrar B, usar los botones o las flechas y el cambio se oye al momento, sin que A se corte. Si mueves B más de unos 3 s de golpe, B calla un instante mientras se lee la parte nueva y A sigue. Al mover el centro, el tramo lo sigue. Vuelve a pulsar **R**, **Espacio** o **Pausa** para detenerlo. Funciona con las cuatro opciones de **Suena** y con subtítulos en B. El video muestra el fotograma del centro mientras se repite.
+**Repetir tramo** (tecla **R**) reproduce en bucle unos segundos alrededor del centro: 3 s, ajustable de 1 a 10 s al lado del botón. La vista queda quieta y una línea gruesa recorre el tramo marcado. El audio ya decodificado se reutiliza en cada vuelta, así que puedes arrastrar B, usar los botones o las flechas y el cambio se oye al momento, sin que A se corte. Si mueves B más de unos 3 s de golpe, B calla un instante mientras se lee la parte nueva y A sigue. Al mover el centro, el tramo lo sigue. Vuelve a pulsar **R**, **Espacio** o **Pausa** para detenerlo. Funciona con las cuatro opciones de **Suena** y con subtítulos en B. El video muestra el fotograma del centro mientras se repite.
 
 En **Suena**, elige **A** o **B** para escuchar una pista en estéreo, **A izq. + B der.** para comparar con auriculares o **Mezcla A+B** para oírlas juntas. **Volumen** afecta a la salida de la app. Una pista ausente o fuera de su intervalo aporta silencio. Se usa la salida estéreo predeterminada del sistema. Si aparece **Cargando…**, ambas pistas esperan a que haya suficiente audio para avanzar juntas.
 
@@ -87,11 +89,11 @@ mkv-offset measure-subs A.mkv a:0 B.mkv s:2 --at 3000 --window 600 --range 60
 
 Elige **Vista** junto a **Ver todo** para cambiar ambos carriles. Pulsa **V** para recorrer las tres vistas cuando ningún control tenga el foco. Las franjas marcan audio pendiente de análisis en todas ellas.
 
-- **Espectrograma** muestra la energía por frecuencia. Úsalo para reconocer música o sonidos sostenidos. Al acercar a menos de 3 s aparece también la onda.
+- **Espectrograma** muestra la energía por frecuencia. En modo claro lo más fuerte es lo más oscuro; en modo oscuro, lo más claro. Úsalo para reconocer música o sonidos sostenidos. Al acercar a menos de 3 s aparece también la onda.
 - **Onda** muestra los picos mínimos y máximos en tono tenue y el nivel eficaz (RMS) en tono intenso. La escala **dB** predeterminada deja ver diálogos bajos. **Lineal** conserva las proporciones de amplitud. Con mucho zoom se unen las muestras individuales.
 - **Transitorios** destaca los inicios de sonido. Para cuadrar un doblaje, busca golpes de percusión, portazos u otros efectos compartidos y compara varios picos separados. Cada carril ajusta su escala al tramo visible, por lo que importa la posición de los picos más que su altura.
 
-**dB** y **Lineal** solo se activan en Onda. En Onda y Transitorios, activa **Superponer** para ver el contorno de la otra pista con el offset aplicado. A aparece en turquesa y B en dorado. Arrastra B para alinear los picos y A para recorrer la película.
+**dB** y **Lineal** solo se activan en Onda. En Onda y Transitorios, activa **Superponer** para ver el contorno de la otra pista con el offset aplicado. A aparece en turquesa y B en dorado, más oscuros en modo claro. Arrastra B para alinear los picos y A para recorrer la película.
 
 ### Análisis por tramos
 

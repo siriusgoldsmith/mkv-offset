@@ -347,10 +347,11 @@ impl App {
     /// Muestra ese veredicto y dice cuál es.
     pub(super) fn sweep_results(&self, ui: &mut Ui) -> Option<Kind> {
         let film = self.sweep_verdict()?;
+        let look = palette(ui);
         let color = match film.kind {
-            Kind::Fixed if film.sure => ACCENT,
-            Kind::Unclear | Kind::Failed => Color32::LIGHT_RED,
-            _ => GOLD,
+            Kind::Fixed if film.sure => look.a,
+            Kind::Unclear | Kind::Failed => look.error,
+            _ => look.b,
         };
         ui.colored_label(color, &film.text);
         Some(film.kind)

@@ -177,7 +177,7 @@ impl App {
         if self.cuts.busy() {
             let n = self.cuts.percent.load(Relaxed).min(100);
             ui.colored_label(
-                GOLD,
+                palette(ui).b,
                 "Los puntos no siguen una velocidad conocida. Buscando dónde cambia el offset…",
             );
             let cancel = line(ui, |ui| {
@@ -193,7 +193,7 @@ impl App {
         }
         let text = match &self.cuts.verdict {
             Some(Verdict::Cuts(s)) => {
-                ui.colored_label(GOLD, s);
+                ui.colored_label(palette(ui).b, s);
                 return true;
             }
             Some(Verdict::Drift) => return false,
@@ -201,7 +201,7 @@ impl App {
             None if self.sub_mode() || !cuts::jumps(&self.points) => return false,
             None => "Los puntos no siguen una velocidad conocida: puede haber un corte",
         };
-        ui.colored_label(GOLD, text);
+        ui.colored_label(palette(ui).b, text);
         let again = !self.sub_mode()
             && self.ready()
             && !self.sweep.busy()

@@ -183,8 +183,9 @@ fn page<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     rule(ui);
     r
 }
-fn main_button(text: &str) -> Button<'_> {
-    Button::new(RichText::new(text).color(Color32::BLACK)).fill(ACCENT)
+fn main_button<'a>(ui: &Ui, text: &'a str) -> Button<'a> {
+    let c = palette(ui);
+    Button::new(RichText::new(text).color(c.on_main)).fill(c.a)
 }
 impl App {
     pub(super) fn verdict(&self) -> Verdict {
@@ -249,7 +250,7 @@ impl App {
         if !loaded && state.is_none() {
             self.creator.open = false;
             line(ui, |ui| {
-                ui.add_enabled(false, main_button("Crear MKV…"));
+                ui.add_enabled(false, main_button(ui, "Crear MKV…"));
                 brief(
                     ui,
                     RichText::new("Abre A y B para crear un archivo nuevo.").weak(),
@@ -273,7 +274,10 @@ impl App {
             None => {
                 let tool = self.creator.tool.get_or_insert_with(remux::find).is_some();
                 let ready = tool && verdict.block.is_none();
-                if ui.add_enabled(ready, main_button("Crear MKV…")).clicked() {
+                if ui
+                    .add_enabled(ready, main_button(ui, "Crear MKV…"))
+                    .clicked()
+                {
                     self.creator.open = true;
                     self.creator.files = Files::default();
                 }
@@ -282,9 +286,11 @@ impl App {
                         self.creator.tool = None;
                     }
                     let text = "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.";
-                    brief(ui, RichText::new(text).color(GOLD));
+                    let color = palette(ui).b;
+                    brief(ui, RichText::new(text).color(color));
                 } else if let Some(why) = &verdict.block {
-                    brief(ui, RichText::new(why).color(GOLD));
+                    let color = palette(ui).b;
+                    brief(ui, RichText::new(why).color(color));
                 } else {
                     brief(
                         ui,
@@ -344,7 +350,7 @@ impl App {
             }
             State::Done { path, warnings } => {
                 ui.colored_label(
-                    ACCENT,
+                    palette(ui).a,
                     if warnings.is_empty() {
                         "MKV creado"
                     } else {
@@ -370,7 +376,7 @@ impl App {
                     self.another(ui, "Volver a intentar");
                 }
                 let text = RichText::new(format!("No se pudo crear: {e}"));
-                let text = text.color(Color32::LIGHT_RED);
+                let text = text.color(palette(ui).error);
                 if short {
                     brief(ui, text);
                 } else {
@@ -407,7 +413,7 @@ impl App {
                 page(ui, |ui| {
                     ui.label(path.display().to_string());
                     for w in warnings {
-                        ui.colored_label(GOLD, w);
+                        ui.colored_label(palette(ui).b, w);
                     }
                 });
                 line(ui, |ui| {
@@ -468,7 +474,7 @@ impl App {
     fn choices(&mut self, ui: &mut Ui, verdict: &Verdict) -> Option<bool> {
         let c = &mut self.creator;
         if let Some(why) = &verdict.block {
-            ui.colored_label(GOLD, why);
+            ui.colored_label(palette(ui).b, why);
             return None;
         }
         let Some([a, b]) = &c.sources else {
@@ -478,18 +484,18 @@ impl App {
                     ui.label("Leyendo las pistas…");
                 });
             } else {
-                ui.colored_label(Color32::LIGHT_RED, &c.error);
+                ui.colored_label(palette(ui).error, &c.error);
             }
             return None;
         };
         ui.label("Se guarda un archivo nuevo. A y B no se modifican.");
         ui.add_space(6.);
-        ui.colored_label(ACCENT, "De A se copia todo");
+        ui.colored_label(palette(ui).a, "De A se copia todo");
         ui.label(contents(a));
         ui.add_space(6.);
         let sync = verdict.sync;
         ui.colored_label(
-            GOLD,
+            palette(ui).b,
             format!(
                 "De B se agrega, {}{}",
                 if sync.ms == 0 && sync.ratio.is_none() {
@@ -568,7 +574,7 @@ impl App {
             }
         }
         if sync.ratio.is_some() && c.rows.iter().any(|r| r.entry.kind == Kind::Audio) {
-            ui.colored_label(GOLD, "B va a otra velocidad. Los subtítulos se corrigen al crear el archivo. El audio no: conviértelo antes con el comando de FFmpeg del panel de resultados y abre como B el archivo que resulte.");
+            ui.colored_label(palette(ui).b, "B va a otra velocidad. Los subtítulos se corrigen al crear el archivo. El audio no: conviértelo antes con el comando de FFmpeg del panel de resultados y abre como B el archivo que resulte.");
         }
         let fonts = b.fonts.len();
         if fonts > 0
@@ -629,7 +635,7 @@ impl App {
         if !doubts.is_empty() {
             ui.add_space(6.);
             for d in &doubts {
-                ui.colored_label(GOLD, d);
+                ui.colored_label(palette(ui).b, d);
             }
             let mut sure = c.agreed == doubts;
             if ui
@@ -645,7 +651,7 @@ impl App {
     fn launch(&mut self, ui: &mut Ui, sync: remux::Sync, sure: Option<bool>) {
         let c = &mut self.creator;
         let (Some([a, b]), Some(sure)) = (&c.sources, sure) else {
-            ui.add_enabled(false, main_button("Crear"));
+            ui.add_enabled(false, main_button(ui, "Crear"));
             return;
         };
         let tracks: Vec<_> = c
@@ -660,7 +666,7 @@ impl App {
             })
             .collect();
         let ready = !tracks.is_empty() && tracks.iter().all(|t| valid(&t.language)) && sure;
-        if ui.add_enabled(ready, main_button("Crear")).clicked() {
+        if ui.add_enabled(ready, main_button(ui, "Crear")).clicked() {
             let plan = Plan {
                 a: a.clone(),
                 b: b.clone(),
@@ -675,7 +681,8 @@ impl App {
             }
         }
         if !c.error.is_empty() {
-            brief(ui, RichText::new(&c.error).color(Color32::LIGHT_RED));
+            let color = palette(ui).error;
+            brief(ui, RichText::new(&c.error).color(color));
         } else if tracks.is_empty() {
             brief(ui, "Elige al menos una pista de B.");
         } else if !sure {

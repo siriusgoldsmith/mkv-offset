@@ -126,7 +126,7 @@ impl Transport {
             screen.movie = None;
             screen.picture = None;
             let text = outside(first, slot.info.duration);
-            picture(ui, Some(&v), None, Color32::LIGHT_GRAY, &text);
+            picture(ui, Some(&v), None, false, &text);
             return;
         }
         let width =
@@ -195,12 +195,12 @@ impl Transport {
             }
         }
         let image = screen.picture.as_ref().map(|(t, pts)| (t.id(), *pts));
-        let (color, note) = match &screen.error {
-            Some(e) => (GOLD, e.as_str()),
-            None if image.is_none() => (Color32::LIGHT_GRAY, "Cargando…"),
-            None => (GOLD, ""),
+        let (warn, note) = match &screen.error {
+            Some(e) => (true, e.as_str()),
+            None if image.is_none() => (false, "Cargando…"),
+            None => (false, ""),
         };
-        slot.picture_rect = picture(ui, Some(&v), image, color, note);
+        slot.picture_rect = picture(ui, Some(&v), image, warn, note);
     }
 }
 impl App {

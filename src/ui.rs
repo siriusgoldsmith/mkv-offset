@@ -15,8 +15,6 @@ use std::{
     time::Duration,
 };
 
-const ACCENT: Color32 = Color32::from_rgb(101, 225, 215);
-const GOLD: Color32 = Color32::from_rgb(255, 192, 109);
 fn timestamp(t: f64) -> String {
     let ms = (t.abs() * 1000.).round() as u64;
     format!(
@@ -73,6 +71,9 @@ fn label(t: &Track) -> String {
     text
 }
 
+#[path = "theme.rs"]
+mod theme;
+use theme::{Palette, palette};
 #[path = "layout.rs"]
 mod layout;
 use layout::*;
@@ -345,7 +346,7 @@ impl Slot {
             let (file, picker) = (rest * 0.4, rest * 0.6);
             cell(ui, NAME, |ui| {
                 ui.colored_label(
-                    if i == 0 { ACCENT } else { GOLD },
+                    palette(ui).side(i),
                     if i == 0 {
                         "A   Referencia"
                     } else {
@@ -391,7 +392,8 @@ impl Slot {
     }
     fn show_error(&mut self, ui: &mut Ui) {
         let retry = self.audio.is_some() && ui.button("Reintentar").clicked();
-        brief(ui, RichText::new(&self.error).color(Color32::LIGHT_RED));
+        let color = palette(ui).error;
+        brief(ui, RichText::new(&self.error).color(color));
         if retry {
             self.error.clear();
         }
@@ -454,8 +456,9 @@ impl Slot {
     }
     fn draw(&mut self, ui: &Ui, r: Rect, left: f64, span: f64, i: usize, view: View) {
         let paint = ui.painter_at(r);
-        paint.rect_filled(r, 3., Color32::from_rgb(13, 14, 21));
-        let color = if i == 0 { ACCENT } else { GOLD };
+        let look = palette(ui);
+        paint.rect_filled(r, 3., look.lane);
+        let color = look.side(i);
         let Some(a) = self.audio.as_ref().filter(|_| i == 0 || self.sub.is_none()) else {
             paint.text(
                 r.center(),
@@ -470,12 +473,12 @@ impl Slot {
                     "Suelta aquí el archivo B"
                 },
                 FontId::proportional(16.),
-                Color32::LIGHT_GRAY,
+                look.muted,
             );
             return;
         };
         let w = (r.width() * ui.ctx().pixels_per_point()).ceil().max(1.) as usize;
-        let key = (left, span, w, view);
+        let key = (left, span, w, view, ui.visuals().dark_mode);
         let time = |x: usize| left - a.start + span * x as f64 / w as f64;
         if self.texture.as_ref().is_none_or(|t| t.0 != key) {
             self.contour = None;
@@ -495,7 +498,7 @@ impl Slot {
                 }
             }
             if view.mode != Mode::Spectrum {
-                let (image, line) = views::render(self, a, key, color);
+                let (image, line) = views::render(self, a, key, i);
                 let load = |image| {
                     ui.ctx()
                         .load_texture(format!("audio{i}"), image, TextureOptions::NEAREST)
@@ -503,9 +506,9 @@ impl Slot {
                 self.texture = Some((key, load(image)));
                 self.contour = line.map(load);
             } else {
-                let palette: [Color32; 256] = std::array::from_fn(magma);
+                let palette: [Color32; 256] = std::array::from_fn(|v| look.level(v));
                 let level = ((span * 100. / w as f64) as usize).max(1).ilog(4) as usize;
-                let mut pixels = vec![Color32::BLACK; w * 128];
+                let mut pixels = vec![look.outside; w * 128];
                 for x in 0..w {
                     let l = (time(x) * 100.) as usize;
                     let h = ((time(x + 1) * 100.).ceil() as usize).min(a.len.div_ceil(80));
@@ -527,7 +530,7 @@ impl Slot {
                     }
                     if missing {
                         for y in 0..128 {
-                            pixels[y * w + x] = views::stripe(x, y);
+                            pixels[y * w + x] = views::stripe(look.stripes, x, y);
                         }
                         continue;
                     }
@@ -559,6 +562,11 @@ impl Slot {
                 (1., color),
             );
         }
+        if !ui.visuals().dark_mode {
+            // La letra se perdería sobre lo más oscuro del espectrograma claro.
+            let back = Rect::from_min_size(r.left_top() + vec2(5., 6.), vec2(18., 21.));
+            paint.rect_filled(back, 3., look.lane);
+        }
         paint.text(
             r.left_top() + vec2(9., 7.),
             Align2::LEFT_TOP,
@@ -567,22 +575,6 @@ impl Slot {
             color,
         );
     }
-}
-fn magma(v: usize) -> Color32 {
-    let stops = [
-        [6., 5., 18.],
-        [38., 16., 78.],
-        [95., 24., 126.],
-        [155., 45., 120.],
-        [214., 68., 87.],
-        [250., 132., 65.],
-        [254., 204., 101.],
-        [252., 254., 193.],
-    ];
-    let t = v as f32 * 7. / 255.;
-    let j = (t as usize).min(6);
-    let channel = |k: usize| (stops[j][k] + (stops[j + 1][k] - stops[j][k]) * (t - j as f32)) as u8;
-    Color32::from_rgb(channel(0), channel(1), channel(2))
 }
 #[derive(Default)]
 struct Preview {
@@ -610,7 +602,7 @@ impl Slot {
             } else {
                 "A no tiene video"
             };
-            picture(ui, None, None, Color32::LIGHT_GRAY, text);
+            picture(ui, None, None, false, text);
             return;
         };
         let fps = v.fps();
@@ -619,7 +611,7 @@ impl Slot {
         let last = self.info.duration - if fps > 0. { 1.5 / fps } else { 0. };
         if self.info.duration > 0. && (t < first || t > last) {
             let text = outside(first, self.info.duration);
-            picture(ui, Some(v), None, Color32::LIGHT_GRAY, &text);
+            picture(ui, Some(v), None, false, &text);
             return;
         }
         let p = &mut self.preview;
@@ -672,16 +664,12 @@ impl Slot {
             notes.push("HDR sin conversión a SDR");
         }
         notes.extend(p.error.as_deref());
-        let color = if notes.is_empty() {
-            Color32::LIGHT_GRAY
-        } else {
-            GOLD
-        };
+        let warn = !notes.is_empty();
         if loading {
             notes.push("Cargando…");
         }
         let image = front.map(|f| (f.texture.id(), f.pts));
-        self.picture_rect = picture(ui, Some(v), image, color, &notes.join(" · "));
+        self.picture_rect = picture(ui, Some(v), image, warn, &notes.join(" · "));
         if loading {
             let delay = Duration::from_millis(120).saturating_sub(p.wanted.unwrap().1.elapsed());
             if p.running.is_none() {
@@ -835,6 +823,7 @@ fn round_ticks() {
     assert!((x - 113.314).abs() < 0.001);
 }
 struct App {
+    look: theme::Choice,
     creator: remux_view::Creator,
     recall: recall::Recall,
     cuts: breaks::Cuts,
@@ -863,6 +852,7 @@ struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
+            look: Default::default(),
             creator: Default::default(),
             recall: Default::default(),
             cuts: Default::default(),
@@ -1082,6 +1072,7 @@ impl App {
             }
         }
         let paint = ui.painter_at(r);
+        let look = palette(ui);
         for (i, lane) in lanes.iter().enumerate() {
             for (t, dx) in ticks(left, self.span, r.width(), i as f64 * self.offset / 1000.) {
                 let x = r.left() + dx;
@@ -1090,9 +1081,9 @@ impl App {
                     Align2::LEFT_TOP,
                     timestamp(t),
                     FontId::monospace(12.),
-                    if i == 0 { ACCENT } else { GOLD },
+                    look.side(i),
                 );
-                paint.vline(x, lane.y_range(), (1., Color32::from_white_alpha(35)));
+                paint.vline(x, lane.y_range(), (1., look.faint(35)));
             }
         }
         if let Some(head) = self.play.looping {
@@ -1103,23 +1094,23 @@ impl App {
                 paint.rect_filled(
                     Rect::from_x_y_ranges(a..=b, lane.y_range()),
                     0.,
-                    Color32::from_white_alpha(16),
+                    look.faint(16),
                 );
             }
             for edge in [a, b] {
-                paint.vline(edge, r.y_range(), (1., Color32::from_white_alpha(110)));
+                paint.vline(edge, r.y_range(), (1., look.faint(110)));
             }
-            paint.vline(x(head), r.y_range(), (2., Color32::WHITE));
+            paint.vline(x(head), r.y_range(), (2., look.ink));
         }
-        paint.vline(r.center().x, r.y_range(), (1., ACCENT));
+        paint.vline(r.center().x, r.y_range(), (1., look.a));
         if let Some(p) = cursor {
-            paint.vline(p.x, r.y_range(), (1., Color32::WHITE));
+            paint.vline(p.x, r.y_range(), (1., look.ink));
             let t = left + self.span * ((p.x - r.left()) / r.width()) as f64;
             let x = p.x.max(r.left() + 132.).min(r.right() - 132.);
             paint.rect_filled(
                 Rect::from_center_size(pos2(x, r.top() + 11.), vec2(264., 22.)),
                 3.,
-                ACCENT,
+                look.a,
             );
             paint.text(
                 pos2(x, r.top() + 11.),
@@ -1130,7 +1121,7 @@ impl App {
                     timestamp(t - self.offset / 1000.)
                 ),
                 FontId::monospace(13.),
-                Color32::BLACK,
+                look.on_main,
             );
         }
         lanes
@@ -1285,9 +1276,10 @@ impl App {
                     })
                 });
             }
-            let align = Button::new(RichText::new("Auto-alinear").color(Color32::BLACK));
+            let look = palette(ui);
+            let align = Button::new(RichText::new("Auto-alinear").color(look.on_main));
             if ui
-                .add_enabled(self.can_align(), align.fill(ACCENT))
+                .add_enabled(self.can_align(), align.fill(look.a))
                 .clicked()
             {
                 if subs {
@@ -1322,10 +1314,8 @@ impl App {
             } else {
                 self.pending.as_ref().map(|_| "Alineando…")
             };
-            let mut errors = vec![
-                (Color32::LIGHT_RED, &self.message),
-                (GOLD, &self.play.error),
-            ];
+            let look = palette(ui);
+            let mut errors = vec![(look.error, &self.message), (look.b, &self.play.error)];
             errors.retain(|e| !e.1.is_empty());
             if busy.is_none()
                 && !self.play.loading
@@ -1456,7 +1446,8 @@ impl App {
                     ui.ctx().copy_text(format!("{:.3}", self.offset))
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    brief(ui, RichText::new(s).color(GOLD))
+                    let color = palette(ui).b;
+                    brief(ui, RichText::new(s).color(color))
                 });
             });
         });
@@ -1493,7 +1484,7 @@ impl App {
     /// Devuelve el desfase y la razón para los comandos, o nada si hay cortes.
     fn verdict_text(&mut self, ui: &mut Ui) -> Option<(f64, Option<(i64, i64)>)> {
         if let Some(cuts) = &self.comparison.cuts {
-            ui.colored_label(GOLD, cuts);
+            ui.colored_label(palette(ui).b, cuts);
             return None;
         }
         let verdict = self.sweep_results(ui);
@@ -1517,18 +1508,18 @@ impl App {
         {
             if f.residual < 5. && (f.r - 1.).abs() < 1e-5 {
                 ui.colored_label(
-                    ACCENT,
+                    palette(ui).a,
                     format!("Offset constante · residuo máximo {:.2} ms", f.residual),
                 );
             } else if self.sub_mode() && captions::steady(&f, &self.points) {
                 ui.colored_label(
-                    ACCENT,
+                    palette(ui).a,
                     "Offset constante · los puntos difieren menos de 300 ms, lo normal entre subtítulos",
                 );
             } else {
                 let d = f.d_ms;
                 model = (d, Some(f.fraction()));
-                ui.colored_label(GOLD,format!("Un offset fijo no basta · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · residuo máximo {:.2} ms · {}",f.r,d,f.ms_per_hour,f.residual,f.suggested_ratio.unwrap_or("razón estimada")));
+                ui.colored_label(palette(ui).b,format!("Un offset fijo no basta · t_A = t_B × {:.8} {:+.2} ms · {:+.2} ms/h · residuo máximo {:.2} ms · {}",f.r,d,f.ms_per_hour,f.residual,f.suggested_ratio.unwrap_or("razón estimada")));
             }
         } else if verdict.is_none() && !doubtful {
             ui.weak(
@@ -1546,6 +1537,7 @@ impl App {
         Some(model)
     }
     fn body(&mut self, ui: &mut Ui) {
+        self.look.sync(ui);
         self.play.tick(ui.ctx(), &mut self.center);
         let state = (self.center, self.offset, self.span);
         if let Some((t, rx)) = &self.pending
@@ -1582,8 +1574,14 @@ impl App {
             // La columna izquierda necesita 840 px y sus márgenes.
             .max_size((ui.available_width() - 840. - 2. * MARGIN).max(220.))
             .show(ui, |ui| {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                // El título y el pie no se desplazan con lo demás.
+                line(ui, |ui| {
                     ui.heading("Video A");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.look.button(ui)
+                    });
+                });
+                let content = |ui: &mut Ui| {
                     let t = ui
                         .input(|i| i.pointer.hover_pos())
                         .and_then(|p| {
@@ -1631,6 +1629,14 @@ impl App {
                             t - self.offset / 1000.,
                         );
                     }
+                };
+                let foot = ROW + ui.spacing().item_spacing.y;
+                let size = vec2(ui.available_width(), ui.available_height() - foot);
+                area(ui, size, Layout::top_down(Align::Min), |ui| {
+                    ScrollArea::vertical().auto_shrink(false).show(ui, content)
+                });
+                line(ui, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), theme::github)
                 });
             });
         // Ese clic puede abrir otro archivo: guardar antes lo recién ajustado.
@@ -1731,6 +1737,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.body(ui);
+        theme::follow_links(ui.ctx());
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.sync_memory(true);
@@ -1740,6 +1747,7 @@ impl eframe::App for App {
 pub fn run(paths: Vec<String>) -> Result<()> {
     let mut app = App::default();
     app.recall.store = crate::memory::Store::open();
+    app.look = theme::Choice::open();
     for (slot, path) in app.slots.iter_mut().zip(paths) {
         slot.open(path.into(), None)
     }
@@ -1753,7 +1761,7 @@ pub fn run(paths: Vec<String>) -> Result<()> {
         "mkv-offset",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_theme(Theme::Dark);
+            theme::install(&cc.egui_ctx, app.look.dark);
             Ok(Box::new(app))
         }),
     )
@@ -1789,7 +1797,7 @@ mod tests {
         all
     }
     // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
-    const STILL: [&str; 43] = [
+    const STILL: [&str; 44] = [
         "A   Referencia",
         "B   A alinear",
         "Abrir…",
@@ -1833,6 +1841,15 @@ mod tests {
         "« 1 fot.",
         "1 fot. »",
         "Mostrar también B",
+        "GitHub",
+    ];
+    // Lo único que cambia de texto con el tema: claro y oscuro.
+    const THEME: [&str; 2] = ["Modo oscuro", "Modo claro"];
+    const SCREENS: [(Vec2, bool); 4] = [
+        (vec2(1540., 820.), false),
+        (vec2(1540., 820.), true),
+        (vec2(1100., 680.), false),
+        (vec2(1100., 680.), true),
     ];
     struct Silent;
     impl crate::playback::Backend for Silent {
@@ -1852,7 +1869,7 @@ mod tests {
         }
     }
     // Todo el audio ya leído, para que la prueba no llame a ffmpeg.
-    fn opened(names: [&str; 2]) -> App {
+    pub fn opened(names: [&str; 2]) -> App {
         let mut app = App::default();
         app.play.factory = |_| Ok(Box::new(Silent));
         let block = Arc::new(Block {
@@ -1876,6 +1893,7 @@ mod tests {
     }
     fn draw(app: &mut App, size: Vec2, pointer: Option<Pos2>) -> Vec<Text> {
         let ctx = Context::default();
+        theme::install(&ctx, app.look.dark);
         let mut all = vec![];
         for _ in 0..4 {
             let input = RawInput {
@@ -1907,6 +1925,11 @@ mod tests {
             let want = if name == "Abrir…" { 2 } else { 1 };
             assert_eq!(found.len() - count, want, "{state}: «{name}»");
         }
+        let mut toggle = all.iter().filter(|t| THEME.contains(&t.text.as_str()));
+        let t = toggle.next().expect("falta el botón del tema");
+        assert!(toggle.next().is_none() && !t.cut, "{state}");
+        assert!(screen.contains_rect(t.rect) && t.clip.expand(1.).contains_rect(t.rect));
+        found.push(("tema", t.rect));
         // Lo demás puede ir recortado, pero nada visible queda fuera de la ventana.
         for t in all {
             // egui lo escribe en pantalla si dos controles comparten identificador.
@@ -1991,11 +2014,23 @@ mod tests {
                 a.slots.iter_mut().for_each(|s| s.sub = Some(0))
             }),
         ];
-        for size in [vec2(1540., 820.), vec2(1100., 680.)] {
+        for (size, dark) in SCREENS {
             let names = ["a.mkv", "b.mkv"];
+            let opened = |names| {
+                let mut app = opened(names);
+                app.look.dark = dark;
+                app
+            };
             let mut app = opened(names);
             let all = draw(&mut app, size, None);
             let base = still(&all, size, "inicio");
+            // Con el otro tema nada se mueve: solo cambia el texto del botón.
+            assert!(all.iter().any(|t| t.text == THEME[usize::from(dark)]));
+            app.look.dark = !dark;
+            let mut other = still(&draw(&mut app, size, None), size, "otro tema");
+            let (here, there) = (base.last().unwrap().1, other.pop().unwrap().1);
+            assert!((here.center() - there.center()).length() < 1.);
+            assert_eq!(other, base[..base.len() - 1]);
             let place = |all: &[Text], name: &str| {
                 let found = all.iter().find(|t| t.text == name);
                 found.unwrap_or_else(|| panic!("falta {name}")).rect
@@ -2042,15 +2077,18 @@ mod tests {
             let pointer = app.lanes[1].center() + vec2(90., 0.);
             let all = draw(&mut app, size, Some(pointer));
             assert_eq!(still(&all, size, "puntero"), base);
-            let all = draw(&mut App::default(), size, None);
+            let mut app = App::default();
+            app.look.dark = dark;
+            let all = draw(&mut app, size, None);
             assert_eq!(still(&all, size, "vacío"), base);
         }
     }
     #[test]
     fn filas_alineadas_y_simetricas() {
-        for size in [vec2(1540., 820.), vec2(1100., 680.)] {
+        for (size, dark) in SCREENS {
             let long = "Una película con un nombre larguísimo ".repeat(6) + ".mkv";
             let mut app = opened(["a.mkv", &long]);
+            app.look.dark = dark;
             let all = draw(&mut app, size, None);
             let left = |name: &str| {
                 let found = all.iter().filter(|t| t.text == name);
@@ -2081,6 +2119,19 @@ mod tests {
                 let (a, b) = (at(&format!("−{name}")), at(&format!("+{name}")));
                 assert!((a + b - 2. * value).abs() < 1.5, "{name} {a} {value} {b}");
             }
+            // El botón del tema va en la línea del título y el link al pie, ambos hasta el
+            // mismo margen: el del panel, de 8 px.
+            let rect = |name: &str| all.iter().find(|t| t.text == name).unwrap().rect;
+            let (title, link) = (rect("Video A"), rect("GitHub"));
+            let toggle = rect(THEME[usize::from(dark)]).center();
+            assert!(
+                (toggle.y - title.center().y).abs() < 1.5,
+                "{toggle} {title}"
+            );
+            let right = toggle.x + theme::WIDTH / 2.;
+            assert!((link.right() - right).abs() < 1.5, "{link} {right}");
+            assert!((size.x - link.right() - 8.).abs() < 1.5, "{link}");
+            assert!(size.y - link.bottom() < 8., "{link}");
         }
     }
     #[test]
@@ -2108,7 +2159,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                let r = picture(ui, Some(&v), image, GOLD, note);
+                let r = picture(ui, Some(&v), image, true, note);
                 assert_eq!(r.is_some(), image.is_some());
                 if let Some(r) = r {
                     assert!((r.aspect_ratio() - 4. / 3.).abs() < 0.01);
