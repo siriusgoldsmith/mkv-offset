@@ -111,7 +111,7 @@ Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo
 
 ### Medir toda la película
 
-**Medir toda la película** mide 10 puntos repartidos entre el 5 y el 88 % del tramo común y da un solo veredicto. No hace falta fijar puntos ni saber el offset aproximado: encuentra diferencias de hasta 5 minutos. Con las películas en un SSD tarda de 3 a 6 segundos; con TrueHD, de 20 a 30, y entre doblajes o películas distintas, de 6 a 17.
+**Medir toda la película** mide 10 puntos repartidos entre el 5 y el 88 % del tramo común y da un solo veredicto. No hace falta fijar puntos ni saber el offset aproximado: encuentra diferencias de hasta 5 minutos. Con las películas en un SSD tarda de 3 a 6 segundos; con TrueHD, de 20 a 30, y entre doblajes, de 4 a 25. Descartar películas distintas toma alrededor de medio minuto.
 
 - **Offset fijo.** Se aplica solo. «10 de 10 puntos coinciden» indica cuántos lo confirman.
 - **Velocidad distinta.** Un solo offset no sirve: usa el modelo y los comandos que aparecen debajo.

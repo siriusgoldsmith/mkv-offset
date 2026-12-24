@@ -399,7 +399,7 @@ impl Survey<'_> {
                     n => format!("solo {n} de {planned} puntos son fiables"),
                 };
                 format!(
-                    "{found}. Comprueba que sean la misma película y elige pistas del mismo idioma. Si no hay, busca una escena con música o golpes y usa Auto-alinear"
+                    "{found}. Comprueba que sean la misma película. Si lo son, prueba con pistas del mismo idioma o busca una escena con música o golpes y usa Auto-alinear"
                 )
             }
         };
