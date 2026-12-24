@@ -79,6 +79,16 @@ Del MKV se lee casi solo el audio y se salta el video, lo que se nota sobre todo
 
 **Si mediste con una pista TrueHD en una versión anterior al 23-12-2026, vuelve a medir.** Esas versiones colocaban el TrueHD de películas reales hasta 100 ms corrido, y distinto en cada punto. Las demás pistas no estaban afectadas.
 
+### Pistas en idiomas distintos
+
+**Auto-alinear** y `measure` también sirven entre doblajes: comparan la música y los efectos, que son comunes, y no las voces. No hay que activar nada. Si las dos pistas son del mismo idioma, todo sigue igual que antes.
+
+- Lo normal es un offset exacto, con menos de 2 ms de error, y una confianza de 30 a 95 %.
+- **Si la confianza es menor que 12 %, el offset no cambia** y un aviso lo dice. Un resultado así no se distingue del azar. Prueba en un momento con música o efectos, con una **Ventana** de 60 s o más, o con más **Rango** si el desfase puede ser mayor.
+- Los tramos con puro diálogo o casi en silencio son los que más fallan.
+- Algunos doblajes se mezclaron con la música corrida unos milisegundos, y no siempre los mismos. Ahí el offset puede variar de 2 a 20 ms entre un punto y otro: mide en varios y comprueba con el oído.
+- Tarda más que con el mismo idioma: entre 0,5 y 1,5 s por punto, y unos 10 s con el Rango al máximo.
+
 ### Cortes en audio
 
 Si dos puntos fijados tienen offsets distintos (40 ms o más) que ninguna velocidad conocida explica, el programa busca en qué minuto cambia. Mide ventanas de 30 s entre esos puntos, partiendo el tramo por la mitad cada vez, y al final compara segundo a segundo. Solo analiza lo necesario, muestra el avance y se puede **Cancelar**. El resultado se ve así:
@@ -86,7 +96,8 @@ Si dos puntos fijados tienen offsets distintos (40 ms o más) que ninguna veloci
 > El offset cambia: +2000 ms hasta 00:02:30, +5000 ms después. Son versiones con cortes distintos: un solo offset no sirve
 
 - Los puntos puestos a mano junto a un cambio se comprueban con el audio antes de usarlos.
-- Los puntos con confianza menor que 12 % no se cuentan. Es lo normal entre doblajes distintos: para buscar cortes, mide con pistas del mismo idioma.
+- Los puntos con confianza menor que 12 % no se cuentan: vuelve a medirlos en un momento con música o efectos.
+- También funciona entre doblajes, aunque el minuto suele quedar como aproximado, con unos 5 s de margen. Si puedes, usa pistas del mismo idioma.
 - Si el offset cambia de a poco, es una diferencia de velocidad y se muestra como tal.
 - Si A trae una escena que B no tiene, el minuto indicado es el comienzo de esa escena.
 - Si no se puede ubicar con claridad, el aviso termina en "(minuto aproximado)".

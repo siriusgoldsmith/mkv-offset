@@ -47,6 +47,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
     2. Fino: correlación cruzada normalizada sobre el PCM de 8 kHz en ±20 ms alrededor del candidato, ventana ~20 s,
        con interpolación parabólica para precisión sub-muestra.
     3. Confianza: valor del pico normalizado y razón pico / segundo pico (fuera de un entorno del primero).
+    4. Si no llega a 0,5, prueba el método para doblajes (ver "Doblajes").
   - `drift_fit(puntos: &[(t_a_s, offset_ms)])`: regresión lineal → `r`, `d`, deriva en ms/hora, residuo máximo.
     Detectar razones conocidas (25/23.976, 24/23.976, 25/24, 30/29.97 y sus inversas) si `r` está cerca, y proponer
     `o/p` exactos (23.976 = 24000/1001).
@@ -77,6 +78,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
   23.976, 24, 25, 29.97), teclas ←/→ (1 ms), Shift (10 ms), Ctrl (1 fotograma). Botón "0".
 - **Auto-alinear**: usa el centro de la vista como `centro_a`; parámetros ventana y rango de búsqueda. Corre en un
   hilo, muestra resultado y confianza, y aplica el offset (deshacible con Deshacer o Ctrl+Z; ver el historial del offset).
+  Con confianza < 0,12 (`cuts::LOW`) no mueve B y lo avisa.
 - **Puntos de medición**: botón "Fijar punto" guarda (tiempo A del centro de la vista, offset actual, confianza si
   vino del auto). Tabla con borrar y "ir a". Con ≥2 puntos mostrar `drift_fit`: si la deriva es despreciable
   (residuos < 5 ms y |r−1| < 1e-5) decir "offset constante"; si no, advertir que un offset fijo no basta y mostrar el
@@ -141,13 +143,55 @@ Debe compartir exactamente el mismo código de `probe`/`decode`/`spectrogram`/`a
 - `recall.rs`: consulta una vez por par abierto, no al cambiar de pista. No pisa una medición ya empezada. Guarda cuando el offset se asienta, antes de abrir otro archivo y al cerrar, aunque la consulta no haya respondido. Deshacer un Descartar devuelve también los puntos; los demás pasos del historial son solo del offset. Offset 0 sin puntos no se guarda y, si había algo recuperado, lo borra.
 - Lo recuperado no inicia una búsqueda de cortes por su cuenta: muestra el aviso guardado o un botón.
 
+## Doblajes
+
+Entre idiomas la voz es distinta y domina la mezcla; la música y los efectos son comunes. `auto_align` prueba siempre el método de siempre. Con confianza ≥ 0,5 devuelve eso mismo, sin hacer nada más: el mismo idioma da resultados y tiempos idénticos. Si no:
+
+1. Mismo PCM mono de 8 kHz ya cargado. No hacen falta canales aparte: quitar el centro o usar L−R acertó casi igual con ventanas de 40 s o más (L−R gana con 20 s o menos), y costaría memoria y lectura en todas las pistas.
+2. Se iguala el espectro (potencia suavizada ±5 Hz, banda de 60 a 3700 Hz) y luego el nivel (RMS de 0,1 s), para que la voz deje de tapar lo demás.
+3. Correlación normalizada en todo el rango por solapar-guardar, con ventana de hasta 120 s. Primero a la misma velocidad; si no destaca, a las siete, en paralelo.
+4. La confianza sale de la altura del pico frente al ruido de los demás desfases (en unidades de lo que daría el azar) y de su ventaja sobre el rival a más de 50 ms. Tope 0,95. Está calibrada para que 0,12 siga separando lo fiable de lo que no lo es.
+5. Gana el resultado con más confianza. Si gana el de siempre y el nuevo no lo confirma (< 5 ms), se limita a 0,1.
+
+Medido en 50 pares de pistas de 26 archivos, 6 puntos cada uno, ventana 60 s y rango ±10 s. "Bien" = confianza ≥ 0,12 y a ≤ 2 ms del valor de referencia, obtenido aparte con L−R y sin el centro; en Sin oxígeno se admite todo el margen en que varía la película. "Mal" = confianza ≥ 0,12 y fuera de ese margen. El resto quedó como dudoso.
+
+| Película | Idiomas | Puntos | Antes: bien · mal | Ahora: bien · mal | Confianza mediana |
+|---|---|---|---|---|---|
+| Friendship | eng, ita | 6 | 2 · 0 | 6 · 0 | 0,95 |
+| Im Still Here | fre, por, spa | 12 | 7 · 0 | 12 · 0 | 0,95 |
+| KPop Demon Hunters | eng, fre, ger, rus, spa, ukr | 42 | 19 · 0 | 42 · 0 | 0,93 |
+| Bring Her Back | cze, eng, spa | 18 | 10 · 2 | 18 · 0 | 0,95 |
+| Magazine Dreams | eng, rus | 6 | 6 · 0 | 6 · 0 | 0,95 |
+| The Legend of Ochi | eng, spa, ukr | 24 | 18 · 2 | 24 · 0 | 0,88 |
+| The Alto Knights | chi, cze, eng, fre, rus, spa, tha | 78 | 39 · 4 | 78 · 0 | 0,90 |
+| Black Bag | eng, ita | 18 | 11 · 0 | 18 · 0 | 0,95 |
+| La última obra | eng, spa | 6 | 4 · 0 | 6 · 0 | 0,95 |
+| Lilo & Stitch | eng, fre, spa | 12 | 7 · 0 | 12 · 0 | 0,95 |
+| Materialistas | eng, spa | 6 | 3 · 0 | 6 · 0 | 0,93 |
+| Mi única familia | eng, spa | 6 | 2 · 0 | 6 · 0 | 0,63 |
+| Presence | eng, spa | 6 | 1 · 0 | 5 · 0 | 0,85 |
+| Sin oxígeno | eng, spa | 6 | 2 · 0 | 3 · 0 | 0,45 |
+| Sinners | eng, fre, ita, spa | 42 | 30 · 3 | 42 · 0 | 0,95 |
+| The Brutalist | eng, spa | 6 | 1 · 1 | 4 · 2 | 0,93 |
+| Dune: Part Three (TS) | eng, pol | 6 | 5 · 0 | 6 · 0 | 0,87 |
+| **Total doblajes** | | **300** | **167 · 12** | **294 · 2** | |
+
+- Mismo idioma (12 pares, 72 puntos): idénticos, confianza 0,57–0,96. Películas distintas: antes y ahora ≤ 0,013.
+- Rango ±60 s (8 pares, 48 puntos): 48 bien, 0 mal; sin relación ≤ 0,015. Ventana de 30 s (10 pares, 60 puntos): 56 bien y 2 mal, con confianza 0,12 y 0,15 y a 7 y 22 ms. Con ventanas cortas, una confianza de 12–20 % merece otra medida.
+- Los 2 "mal" son de The Brutalist y se apartan 2,8 ms: ese doblaje tiene la música con dos desfases y se elige el otro.
+- Sin oxígeno: mezcla con varios desfases (de −20 a +2 ms); la mitad de los puntos queda dudosa.
+- Dune: Part Three es una copia de mala calidad: solo sirve como caso difícil.
+- Tiempo de `auto_align` por punto (ventana 60 s): mismo idioma 0,2 s, igual que antes; doblaje claro 0,2 → 0,6 s; difícil o sin relación 0,2 → 1,5 s. Con ±300 s: 0,4 → 1,7 s y 0,4 → 9,5 s. Memoria pasajera: hasta 170 MB, y 430 MB con ±300 s. Abrir, desplazarse y analizar no cambian.
+
 ## Cortes en audio
 
 - `cuts.rs`, sin dependencias de UI. Hay sospecha si dos puntos vecinos fiables difieren ≥ 40 ms y `drift_fit` no da una razón conocida con residuo < 20 ms.
-- Confianza mínima 0,12. Medido con películas reales: mismo idioma ≥ 0,59; películas distintas ≤ 0,013; doblajes distintos 0,004–0,28.
+- Confianza mínima 0,12. Medido con películas reales: mismo idioma ≥ 0,55; películas distintas ≤ 0,013; entre doblajes, 296 de 300 puntos la superan (ver "Doblajes").
 - Bisección con `auto_align` (ventana 30 s, rango = media diferencia + 2 s) hasta 20 s. Un offset intermedio divide la búsqueda (varios cortes), salvo que dos medidas caigan sobre la recta: entonces es velocidad.
 - Una ventana que pisa el corte acierta el lado, pero su offset sale unos ms corrido con menos confianza: se conserva el anterior.
-- Ubicación final: correlación de 1 s cada 0,25 s con ambos offsets, y el punto que mejor separa uno del otro. Si nada calza en el hueco, su comienzo. Si la separación no es clara: con más de 20 s de duda no se afirma un corte; con menos, se da la mitad y el aviso dice "minuto aproximado".
+- Ubicación final: correlación de 1 s cada 0,25 s con ambos offsets, y el punto que mejor separa uno del otro. Si A trae una escena de más, el comienzo de ese hueco. Si la separación no es clara: con más de 20 s de duda no se afirma un corte; con menos, se da la mitad y el aviso dice "minuto aproximado".
+- El hueco tiene dos extremos, y el final menos lo que le falta a B debe dar el mismo comienzo. Se usa el punto medio, y si difieren más de 1,5 s se da como aproximado.
+- Entre doblajes se intenta primero con el PCM tal cual y, si queda dudoso, con el espectro y el nivel igualados (`align::flatten`). Medido con 10 min de 8 películas reales y un tramo quitado al doblaje: los offsets salen bien en las 8; el minuto es exacto (≤ 0,3 s) y seguro en 3, y aproximado en 5, con hasta 4,7 s de error. Con el mismo idioma, 7 de 8 a ≤ 0,5 s y seguros. La lista se armó para esta medición y no está en el repositorio.
 - Solo se comprueban los puntos manuales vecinos de un cambio.
 - `breaks.rs`: decide cuándo buscar, reserva cada archivo tramo a tramo como la vista y entrega los bloques leídos a los carriles.
 

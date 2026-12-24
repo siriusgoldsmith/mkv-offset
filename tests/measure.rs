@@ -55,3 +55,39 @@ fn measure_examples() {
         }
     }
 }
+/// Misma música y efectos, voces distintas: 5.1, estéreo y cruzado.
+#[test]
+#[ignore = "Requiere ffmpeg, ffprobe y testdata (generate_dubs.sh)"]
+fn measure_dubs() {
+    let run = |b: &str, i: &str, j: &str| -> Vec<Value> {
+        let out = Command::new(env!("CARGO_BIN_EXE_mkv-offset"))
+            .args(["measure", "testdata/E_original.mkv", i, b, j])
+            .args(["--at", "35", "--at", "60", "--at", "85"])
+            .args(["--window", "40", "--range", "8"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        println!("{b} {i} {j} {}", String::from_utf8_lossy(&out.stdout));
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        data["points"].as_array().unwrap().clone()
+    };
+    for (i, j) in [("0", "0"), ("1", "1"), ("0", "1"), ("1", "0")] {
+        let points = run("testdata/E_doblaje_minus1350.mkv", i, j);
+        assert_eq!(points.len(), 3);
+        for p in points {
+            assert!(
+                (p["offset_ms"].as_f64().unwrap() + 1350.).abs() <= 2.,
+                "{p}"
+            );
+            assert!(p["confidence"].as_f64().unwrap() >= 0.5, "{p}");
+        }
+    }
+    // Otra película: nada debe parecer fiable.
+    for p in run("testdata/A.mkv", "0", "0") {
+        assert!(p["confidence"].as_f64().unwrap() < 0.12, "{p}");
+    }
+}

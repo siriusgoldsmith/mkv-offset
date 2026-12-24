@@ -9,6 +9,7 @@ cd testdata
 sh generate.sh
 sh generate_remux_codecs.sh
 sh generate_cuts.sh
+sh generate_dubs.sh
 python generate_subs.py
 ```
 
@@ -47,6 +48,10 @@ Además, `A.mkv` pista 0 contra `A.mkv` pista 1 debe dar ~0 ms.
 ## Cortes en audio (`generate_cuts.sh`)
 
 `D_corte.mkv`, pista 0 (AC3, TID 0): el audio de `A.mkv` sin sus 2 primeros segundos ni el tramo de 150 a 153 s. Contra `A.mkv` pista 0: **+2000 ms** hasta 00:02:30 de A y **+5000 ms** desde 00:02:33. Se usa en `cargo test --release breaks -- --ignored`.
+
+## Doblajes (`generate_dubs.sh`)
+
+`E_original.mkv` y `E_doblaje_minus1350.mkv` (120 s) comparten música y efectos, pero cada uno tiene otra voz, más fuerte que lo demás. En los dos, la pista 0 es AC3 5.1 con la voz en el centro y la pista 1 es AC3 estéreo. B tiene 1,35 s de silencio al inicio: **−1350 ms** con cualquier combinación de pistas. Se usan en `cargo test --release --test measure measure_dubs -- --ignored`, que además comprueba que otra película no dé un resultado fiable.
 
 ## Subtítulos
 
