@@ -113,6 +113,8 @@ fn light() -> Visuals {
     // Los tonos de egui para esto no llegan a leerse bien sobre fondo claro.
     v.weak_text_color = Some(Color32::from_gray(100));
     v.hyperlink_color = Color32::from_rgb(0, 95, 170);
+    // Sin borde, una casilla vacía o un campo de texto se pierden contra el fondo.
+    v.widgets.inactive.bg_stroke = Stroke::new(1., Color32::from_gray(160));
     v
 }
 pub(super) fn install(ctx: &Context, dark: bool) {
