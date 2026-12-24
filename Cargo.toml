@@ -3,6 +3,9 @@ name = "mkv-offset"
 version = "0.8.0"
 edition = "2024"
 license = "MIT"
+rust-version = "1.99"
+description = "Measure the audio and subtitle offset between two MKV files, and mux the synced tracks"
+repository = "https://github.com/siriusgoldsmith/mkv-offset"
 
 [dependencies]
 anyhow = "1"

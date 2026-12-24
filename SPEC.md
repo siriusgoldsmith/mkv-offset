@@ -287,4 +287,4 @@ Ver `testdata/README.md` para la lista de archivos y los offsets esperados. La t
 - `mkv-offset measure` sobre cada caso de `testdata/README.md` da el offset esperado dentro de ±2 ms (y la deriva
   esperada en el caso de deriva).
 - La GUI abre, carga los dos archivos, muestra los espectrogramas y permite arrastrar B.
-- Un `README.md` corto en español: requisitos, uso, convención de signo.
+- `README.md` presenta el programa en inglés y `docs/manual.es.md` es el manual completo en español.
