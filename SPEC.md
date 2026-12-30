@@ -273,6 +273,8 @@ En Linux (`remux/linux.rs`, con las mismas funciones que `remux/windows.rs`):
 - **Nombres:** solo son inválidos vacío, `.`, `..`, `/` y los caracteres de control. Máximo 255 bytes.
 - **Idioma y tildes:** si la configuración regional no existe o no es UTF-8, mkvmerge corta los nombres en la primera tilde: se inicia con `LC_ALL=C.UTF-8`. `--ui-language` usa el código que aparezca en su propia lista (`es` o `es_ES`); si no hay ninguno, se omite.
 
+El sonido avisa por la misma vía lo grave y lo pasajero (`passing` en `playback.rs`): un microcorte, otro dispositivo o no tener prioridad no detienen la reproducción, salvo que pase un segundo sin que el dispositivo pida más datos. En Linux el hilo de audio solo termina si falta el dispositivo, así que ahí también se toleran los errores sin clasificar.
+
 Error medido entre el offset pedido y el del archivo creado (`tests/remux_sync.rs`, offsets de −1234 a +2500 ms):
 
 | Pista de B | Error máximo |

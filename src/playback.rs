@@ -18,7 +18,7 @@ use std::{
         mpsc::{self, Receiver},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 struct Process(Mutex<Child>);
@@ -319,14 +319,29 @@ struct Mixer {
     // Mapa entre tramas del dispositivo (incluido silencio por espera) y contenido.
     output: u64,
     history: VecDeque<(u64, u64, bool)>,
+    /// Un aviso del que el sonido suele recuperarse solo, hasta que vuelva a pedir datos.
+    fault: Option<(Instant, String)>,
+}
+/// Avisos tras los que el sonido sigue: un microcorte, otro dispositivo o no tener prioridad.
+/// En Linux el hilo de audio solo termina si falta el dispositivo.
+fn passing(kind: cpal::ErrorKind) -> bool {
+    use cpal::ErrorKind::*;
+    matches!(kind, Xrun | DeviceChanged | RealtimeDenied)
+        || cfg!(target_os = "linux") && matches!(kind, BackendError | DeviceBusy)
 }
 impl Mixer {
+    /// El aviso, si pasó un segundo y el sonido no volvió.
+    fn stuck(&self) -> Option<&str> {
+        let (at, text) = self.fault.as_ref()?;
+        (at.elapsed() > Duration::from_secs(1)).then_some(text)
+    }
     fn render<T: cpal::Sample + cpal::FromSample<f32>>(
         &mut self,
         data: &mut [T],
         channels: usize,
         latency: u64,
     ) {
+        self.fault = None;
         data.fill(T::EQUILIBRIUM);
         let n = data.len() / channels;
         let [a, b] = self.lanes.each_ref();
@@ -499,9 +514,10 @@ impl Output {
             suspended: true,
             output: 0,
             history: VecDeque::new(),
+            fault: None,
         }));
         let (tx, error) = mpsc::channel();
-        let m = mix.clone();
+        let (m, m2) = (mix.clone(), mix.clone());
         macro_rules! stream {
             ($ty:ty) => {
                 device.build_output_stream(
@@ -516,7 +532,12 @@ impl Output {
                         );
                     },
                     move |e| {
-                        let _ = tx.send(e.to_string());
+                        if passing(e.kind()) {
+                            let first = || (Instant::now(), e.to_string());
+                            m2.lock().unwrap().fault.get_or_insert_with(first);
+                        } else {
+                            let _ = tx.send(e.to_string());
+                        }
                     },
                     None,
                 )?
@@ -548,6 +569,9 @@ impl Backend for Output {
             anyhow::bail!("{e}")
         }
         let m = self.mix.lock().unwrap();
+        if let Some(e) = m.stuck() {
+            anyhow::bail!("{e}")
+        }
         for q in &m.lanes {
             if let Some(e) = &q.lock().unwrap().error {
                 anyhow::bail!(e.clone())
@@ -957,12 +981,12 @@ mod tests {
         out.controls(2, 0.);
         out.replace(0, a, Some(&probe::probe(a)?.tracks[0]), 0.)?;
         out.replace(1, b, Some(&probe::probe(b)?.tracks[0]), -0.25)?;
-        let begin = std::time::Instant::now();
+        let begin = Instant::now();
         while out.clock()?.0 <= 30. {
             ensure!(begin.elapsed().as_secs() < 10, "no empezó a sonar");
             thread::sleep(Duration::from_millis(5));
         }
-        let (t0, wall) = (out.clock()?.0, std::time::Instant::now());
+        let (t0, wall) = (out.clock()?.0, Instant::now());
         thread::sleep(Duration::from_secs(3));
         let (t1, loading) = out.clock()?;
         let rate = (t1 - t0) / wall.elapsed().as_secs_f64();
@@ -996,6 +1020,26 @@ mod tests {
         assert!((0..600).all(|k| p.seek(100. + k as f64, 1e4, 0., false).is_none()));
     }
     #[test]
+    fn un_microcorte_no_detiene() {
+        use cpal::ErrorKind::*;
+        assert!(
+            [Xrun, DeviceChanged, RealtimeDenied]
+                .into_iter()
+                .all(passing)
+        );
+        assert!(!passing(DeviceNotAvailable) && !passing(StreamInvalidated));
+        assert_eq!(passing(BackendError), cfg!(target_os = "linux"));
+        let mut m = ramps(false);
+        let fault = |ms| Some((Instant::now() - Duration::from_millis(ms), "x".into()));
+        m.fault = fault(500);
+        assert_eq!(m.stuck(), None);
+        m.fault = fault(1500);
+        assert_eq!(m.stuck(), Some("x"));
+        // Volvió a pedir datos.
+        m.render(&mut [0f32; 4], 2, 0);
+        assert_eq!(m.stuck(), None);
+    }
+    #[test]
     fn mixer_stalls_and_recovers_together() {
         let mut m = Mixer {
             repeat: None,
@@ -1009,6 +1053,7 @@ mod tests {
             suspended: false,
             output: 0,
             history: VecDeque::new(),
+            fault: None,
         };
         let push = |q: &Shared, n, x| {
             q.lock()
@@ -1067,6 +1112,7 @@ mod tests {
             suspended: true,
             output: 0,
             history: VecDeque::new(),
+            fault: None,
         }
     }
     #[test]
@@ -1153,7 +1199,7 @@ mod tests {
             length: 1.,
             shift: 2.5,
         };
-        let begin = std::time::Instant::now();
+        let begin = Instant::now();
         loop {
             out.repeat(&l, files)?;
             // Unos audífonos Bluetooth empiezan a sonar 0,2 s después de recibir el audio.
@@ -1166,7 +1212,7 @@ mod tests {
         }
         let ready = begin.elapsed();
         let (mut last, mut turns, mut travel) = (out.clock()?.0, 0, 0.);
-        let wall = std::time::Instant::now();
+        let wall = Instant::now();
         while wall.elapsed().as_secs_f64() < 3.5 {
             // Ajuste continuo de ±0,9 s: siempre dentro de lo decodificado.
             l.shift = 2.5 + 0.9 * (wall.elapsed().as_secs_f64() * 2.).sin();
@@ -1186,7 +1232,7 @@ mod tests {
         l.shift = 32.5;
         out.repeat(&l, files)?;
         ensure!(out.fetch[1].is_some() && !out.mix.lock().unwrap().loading);
-        let begin = std::time::Instant::now();
+        let begin = Instant::now();
         while out.clock()?.1 {
             ensure!(begin.elapsed().as_secs() < 10, "B no cargó");
             ensure!(!out.mix.lock().unwrap().loading, "se detuvo A");
@@ -1221,14 +1267,14 @@ mod tests {
             slow.clone(),
         )?;
         let mut data = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while data.len() < 240000 {
             {
                 let mut q = q.lock().unwrap();
                 ensure!(!q.done, "EOF {:?}", q.error);
                 data.extend(q.samples.drain(..).map(|[a, b]| (a + b) as f64));
             }
-            ensure!(std::time::Instant::now() < deadline, "timeout");
+            ensure!(Instant::now() < deadline, "timeout");
             thread::sleep(Duration::from_millis(2));
         }
         ensure!(slow.load(Relaxed) == 0, "Hubo vuelta atrás");
@@ -1241,7 +1287,7 @@ mod tests {
         let t = &probe::probe(path)?.tracks[0];
         let (_guard, q) = stream(path, t, start, rate, slow.clone())?;
         let mut data = Vec::new();
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let mut q = q.lock().unwrap();
             data.extend(q.samples.drain(..));
@@ -1250,7 +1296,7 @@ mod tests {
                 return Ok((data, slow.load(Relaxed)));
             }
             drop(q);
-            ensure!(std::time::Instant::now() < deadline, "timeout");
+            ensure!(Instant::now() < deadline, "timeout");
             thread::sleep(Duration::from_millis(1));
         }
     }
@@ -1293,7 +1339,7 @@ mod tests {
             let process = Arc::downgrade(&guard.as_ref().unwrap().0);
             drop((guard, q));
             // Sin dueños del proceso: el hilo lector terminó y su Guard cerró ffmpeg.
-            let start = std::time::Instant::now();
+            let start = Instant::now();
             while process.strong_count() > 0 {
                 ensure!(start.elapsed().as_secs() < 3, "el hilo sigue vivo");
                 thread::sleep(Duration::from_millis(1));
