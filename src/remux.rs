@@ -658,6 +658,19 @@ impl Job {
         self.busy() && self.control.check().is_err()
     }
 }
+#[cfg(test)]
+impl Job {
+    /// Un trabajo que ya terminó así.
+    pub fn ended(state: State, output: PathBuf) -> Self {
+        let control = Arc::new(Control::new());
+        *control.state.lock().unwrap() = state;
+        Self {
+            control,
+            output,
+            worker: None,
+        }
+    }
+}
 impl Drop for Job {
     fn drop(&mut self) {
         self.cancel();

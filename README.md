@@ -1,6 +1,8 @@
 # mkv-offset
 
-Measure how far apart the audio or subtitles of two MKV files are, check it by eye and by ear, and create a new MKV with the synced tracks.
+**A tool for remuxing.** Take the audio or subtitles from one MKV and add them to another, in sync and without re-encoding.
+
+mkv-offset measures how far apart the two files are, lets you check it by eye and by ear, and creates a new MKV with the synced tracks. It is not a video editor or a converter.
 
 [**Download for Windows or Linux**](https://github.com/siriusgoldsmith/mkv-offset/releases/latest) · [Resumen en español](#resumen-en-español) · [Manual completo en español](docs/manual.es.md)
 
@@ -164,7 +166,7 @@ mkv-offset is [MIT](LICENSE). The release also contains FFmpeg and FFprobe, whic
 
 ## Resumen en español
 
-**mkv-offset** mide cuántos milisegundos hay que mover el audio o los subtítulos de un MKV (B) para que calcen con otro (A), y crea un MKV nuevo con las pistas ya sincronizadas. Nunca modifica los archivos que abres.
+**mkv-offset es una herramienta para hacer remux:** pasa el audio o los subtítulos de un MKV (B) a otro (A), sincronizados y sin recodificar. Mide cuántos milisegundos hay que moverlos para que calcen y crea un MKV nuevo con las pistas elegidas. No es un editor ni un conversor de video, y nunca modifica los archivos que abres.
 
 - **Para usarlo:** descarga `mkv-offset.exe` (Windows) o `mkv-offset-linux-x86_64` (Linux, beta) de la [última versión](https://github.com/siriusgoldsmith/mkv-offset/releases/latest), ábrelo, suelta A y B en la ventana y pulsa **Medir toda la película** (o **Auto-alinear**, si B es un subtítulo). No hay que instalar nada; en Linux, antes dale permiso con `chmod +x`. Solo **Crear MKV…** necesita MKVToolNix.
 - **Requiere:** Windows 10 u 11 de 64 bits, o un Linux x86 de 64 bits de 2022 o posterior (glibc 2.35), 4 GB de RAM (mejor 8 GB) y una gráfica con OpenGL 2.0; la integrada basta.

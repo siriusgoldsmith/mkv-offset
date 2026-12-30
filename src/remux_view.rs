@@ -371,6 +371,8 @@ impl App {
                 }
             }
         });
+        // La barra pudo empezar otro recién: el trabajo de antes ya no existe.
+        let state = state.filter(|_| self.creator.job.is_some());
         if self.creator.open {
             let mut open = true;
             // Anclada al centro, saltaría si cambiara de alto: mide siempre lo mismo.
@@ -1061,6 +1063,39 @@ mod tests {
         assert!(app.creator.kept.is_empty() && app.creator.rows.is_empty());
         load(&mut app);
         assert_eq!(on(&app), [true, true]);
+    }
+    // El botón de la barra borra el trabajo terminado con la ventana abierta o por abrir.
+    #[test]
+    fn empezar_otro_desde_la_barra() {
+        let path = PathBuf::from("nuevo.mkv");
+        let warnings = vec![];
+        for (state, button) in [
+            (
+                State::Done {
+                    path: path.clone(),
+                    warnings,
+                },
+                "Crear otro…",
+            ),
+            (State::Cancelled, "Crear MKV…"),
+            (State::Failed(say!("falla", "failure")), "Volver a intentar"),
+        ] {
+            for open in [false, true] {
+                let mut app = app();
+                load(&mut app);
+                app.creator.open = open;
+                app.creator.job = Some(Job::ended(state.clone(), path.clone()));
+                let ctx = Context::default();
+                for _ in 0..3 {
+                    frame(&mut app, &ctx, vec![]);
+                }
+                let all = frame(&mut app, &ctx, vec![]);
+                let found = all.iter().filter(|t| t.text == button);
+                let found = found.min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+                click(&mut app, &ctx, found.unwrap().rect.center());
+                assert!(app.creator.job.is_none() && app.creator.open, "{button}");
+            }
+        }
     }
     #[test]
     fn la_predeterminada_de_b_quita_la_de_a() {
