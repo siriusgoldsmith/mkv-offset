@@ -1,6 +1,17 @@
-//! Con la feature `portable`, comprime ffmpeg y ffprobe para incluirlos en el ejecutable.
+//! Pone el icono en el ejecutable de Windows. Con la feature `portable`, además comprime
+//! ffmpeg y ffprobe para incluirlos.
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        println!("cargo::rerun-if-changed=assets/icon.ico");
+        let mut exe = winresource::WindowsResource::new();
+        exe.set_icon("assets/icon.ico");
+        // El Administrador de tareas muestra la descripción como nombre.
+        exe.set("FileDescription", "mkv-offset");
+        exe.set("LegalCopyright", "MIT License");
+        exe.compile().unwrap();
+    }
     #[cfg(feature = "portable")]
     pack();
 }

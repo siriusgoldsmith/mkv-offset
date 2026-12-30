@@ -103,6 +103,8 @@ The interface is in English and Spanish. It follows the language of your system 
 
 Checked tracks from A are copied and unchecked ones are left out. A's video, chapters and attachments are always kept. Tracks from B are added already synced. If the measurement is not reliable, it warns you and asks you to confirm. It never replaces an existing file.
 
+When it finishes, **OK** takes you back to the main window, and the bottom bar shows the name of the new file. **New** (bottom right) closes A and B so you can start with other files. Your measurements are kept, and they come back when you open the same pair again.
+
 ### Shortcuts
 
 | Key | Action |

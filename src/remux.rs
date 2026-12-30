@@ -670,6 +670,12 @@ impl Job {
             worker: None,
         }
     }
+    /// Un trabajo que sigue mientras viva ese hilo.
+    pub fn running(worker: JoinHandle<()>, output: PathBuf) -> Self {
+        let mut job = Self::ended(State::Working(40), output);
+        job.worker = Some(worker);
+        job
+    }
 }
 impl Drop for Job {
     fn drop(&mut self) {

@@ -101,7 +101,9 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - De arriba abajo: A y B (mismas columnas; la última es el estado: duración, avance o error), vista, análisis, línea de tiempo, reproducción, offset (botones simétricos alrededor del valor, que queda bajo la línea central), medición, avisos, resultados y Crear MKV. La línea de tiempo toma el alto que sobra (mínimo 176 px); lo de abajo mide siempre lo mismo.
 - Resultados: a la izquierda los puntos, a la derecha el offset, el veredicto y los comandos. La lista y el veredicto tienen su propio desplazamiento.
 - El video reserva un recuadro con su proporción (16:9 si no hay) y una línea debajo. El aviso va dentro del recuadro.
-- La ventana Crear MKV mide 694×540, menos si no cabe, con el pie siempre abajo. Las tablas de A y de B tienen las mismas columnas.
+- La ventana Crear MKV mide 694×540, menos si no cabe, con el pie siempre abajo. Las tablas de A y de B tienen las mismas columnas. Al terminar, su botón principal es Aceptar.
+- La barra de abajo: Crear MKV a la izquierda (mientras se crea uno, su avance) y Nuevo siempre a la derecha. Nuevo cierra A y B y deja todo como recién abierto, salvo la vista y los ajustes; no cancela un MKV en curso.
+- El icono sale de `assets/icon.py`: la misma onda en A y en B, con B corrida. Bajo 32 px son dos bloques.
 - El panel de video tiene dos filas fijas fuera de su desplazamiento: arriba, el título y el botón del tema; al pie, el idioma, la versión y el link a GitHub. Ambos llegan al margen derecho del panel.
 - `nada_se_mueve` (`ui.rs`) compara la posición de los controles entre estados y entre temas.
 

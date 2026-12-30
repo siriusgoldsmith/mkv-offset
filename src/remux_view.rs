@@ -249,6 +249,25 @@ fn main_button(ui: &Ui, text: Say) -> Button<'static> {
         .min_size(room(ui, &text))
         .fill(c.a)
 }
+fn created(ui: &mut Ui, warnings: &[Say]) {
+    let text = if warnings.is_empty() {
+        t!("MKV creado", "MKV created")
+    } else {
+        t!("MKV creado, con advertencias", "MKV created, with warnings")
+    };
+    ui.colored_label(palette(ui).a, text);
+}
+fn cancelled() -> &'static str {
+    t!(
+        "Cancelado. A y B siguen igual.",
+        "Cancelled. A and B are unchanged."
+    )
+}
+fn folder(ui: &mut Ui, path: &Path) {
+    if ui.button(t!("Abrir carpeta", "Open folder")).clicked() {
+        reveal(path);
+    }
+}
 impl App {
     pub(super) fn verdict(&self) -> Verdict {
         let subs = self.sub_mode();
@@ -311,65 +330,25 @@ impl App {
         rule(ui);
         if !loaded && state.is_none() {
             self.creator.open = false;
-            line(ui, |ui| {
-                ui.add_enabled(false, main_button(ui, say!("Crear MKV…", "Create MKV…")));
-                brief(
-                    ui,
-                    RichText::new(t!(
-                        "Abre A y B para crear un archivo nuevo.",
-                        "Open A and B to create a new file."
-                    ))
-                    .weak(),
-                );
-            });
-            return;
         }
         let verdict = self.verdict();
-        line(ui, |ui| match &state {
-            Some(state) => {
-                // «Ver» al final de la fila: el nombre del archivo no lo mueve.
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if !self.creator.open && ui.button(t!("Ver", "Show")).clicked() {
-                        self.creator.open = true;
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        self.progress(ui, state, true)
-                    });
-                });
-            }
-            None => {
-                let tool = self.creator.tool.get_or_insert_with(remux::find).is_some();
-                let ready = tool && verdict.block.is_none();
-                if ui
-                    .add_enabled(ready, main_button(ui, say!("Crear MKV…", "Create MKV…")))
-                    .clicked()
-                {
+        line(ui, |ui| {
+            // «Nuevo» y «Ver» al final de la fila: el nombre del archivo no los mueve.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.new_button(ui);
+                let more = match &state {
+                    Some(State::Done { warnings, .. }) => !warnings.is_empty(),
+                    Some(State::Cancelled) | None => false,
+                    Some(_) => true,
+                };
+                if more && !self.creator.open && ui.button(t!("Ver", "Show")).clicked() {
                     self.creator.open = true;
-                    self.creator.files = Files::default();
                 }
-                if !tool {
-                    if ui.button(t!("Buscar de nuevo", "Search again")).clicked() {
-                        self.creator.tool = None;
-                    }
-                    let text = tf!(
-                        "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge{EXE} junto a mkv-offset{EXE}.",
-                        "mkvmerge is missing. Install MKVToolNix or put mkvmerge{EXE} next to mkv-offset{EXE}."
-                    );
-                    let color = palette(ui).b;
-                    brief(ui, RichText::new(text).color(color));
-                } else if let Some(why) = &verdict.block {
-                    let color = palette(ui).b;
-                    brief(ui, RichText::new(&**why).color(color));
-                } else {
-                    brief(
-                        ui,
-                        t!(
-                            "Un archivo nuevo con las pistas que elijas de A y de B.",
-                            "A new file with the tracks you choose from A and B."
-                        ),
-                    );
-                }
-            }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| match &state {
+                    Some(s @ (State::Working(_) | State::Checking)) => self.progress(ui, s, true),
+                    _ => self.launcher(ui, state.as_ref(), &verdict, loaded),
+                });
+            });
         });
         // La barra pudo empezar otro recién: el trabajo de antes ya no existe.
         let state = state.filter(|_| self.creator.job.is_some());
@@ -399,83 +378,123 @@ impl App {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
     }
-    fn progress(&mut self, ui: &mut Ui, state: &State, short: bool) {
-        let file = name(self.creator.job.as_ref().unwrap().output());
-        match state {
-            State::Working(_) | State::Checking => {
-                let (n, text) = match state {
-                    State::Working(n) => (*n, tf!("Creando {n} %", "Creating {n}%")),
-                    _ => (
-                        100,
-                        t!("Comprobando el archivo…", "Checking the file…").into(),
+    /// «Crear MKV…» y, al lado, cómo terminó el anterior o por qué aún no se puede.
+    fn launcher(&mut self, ui: &mut Ui, last: Option<&State>, verdict: &Verdict, loaded: bool) {
+        let tool = loaded && self.creator.tool.get_or_insert_with(remux::find).is_some();
+        let why = if !loaded {
+            Some(say!(
+                "Abre A y B para crear un archivo nuevo.",
+                "Open A and B to create a new file."
+            ))
+        } else if !tool {
+            Some(say!(
+                "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge{EXE} junto a mkv-offset{EXE}.",
+                "mkvmerge is missing. Install MKVToolNix or put mkvmerge{EXE} next to mkv-offset{EXE}."
+            ))
+        } else {
+            verdict.block.clone()
+        };
+        let create = main_button(ui, say!("Crear MKV…", "Create MKV…"));
+        let create = ui.add_enabled(why.is_none(), create);
+        if create.clicked() {
+            self.begin();
+        }
+        if let Some(why) = &why {
+            create.on_disabled_hover_text(&**why);
+        }
+        if loaded && !tool && ui.button(t!("Buscar de nuevo", "Search again")).clicked() {
+            self.creator.tool = None;
+        }
+        let look = palette(ui);
+        match (last, why) {
+            (Some(State::Done { path, warnings }), _) => {
+                created(ui, warnings);
+                folder(ui, path);
+                brief(ui, name(path));
+            }
+            (Some(State::Failed(e)), _) => {
+                let text = tf!("No se pudo crear: {e}", "Could not create: {e}");
+                brief(ui, RichText::new(text).color(look.error));
+            }
+            (Some(_), _) => {
+                brief(ui, cancelled());
+            }
+            (None, Some(why)) if loaded => {
+                brief(ui, RichText::new(&*why).color(look.b));
+            }
+            (None, Some(why)) => {
+                brief(ui, RichText::new(&*why).weak());
+            }
+            (None, None) => {
+                brief(
+                    ui,
+                    t!(
+                        "Un archivo nuevo con las pistas que elijas de A y de B.",
+                        "A new file with the tracks you choose from A and B."
                     ),
-                };
-                ui.add(
-                    ProgressBar::new(n as f32 / 100.)
-                        .desired_width(if short { 220. } else { 560. })
-                        .text(text),
                 );
-                let job = self.creator.job.as_ref().unwrap();
-                if job.cancelling() {
-                    ui.label(t!("Cancelando…", "Cancelling…"));
-                } else if ui.button(t!("Cancelar", "Cancel")).clicked() {
-                    job.cancel();
-                }
-                if short {
-                    ui.add(Label::new(file).truncate());
-                }
-            }
-            State::Done { path, warnings } => {
-                ui.colored_label(
-                    palette(ui).a,
-                    if warnings.is_empty() {
-                        t!("MKV creado", "MKV created")
-                    } else {
-                        t!("MKV creado, con advertencias", "MKV created, with warnings")
-                    },
-                );
-                if ui.button(t!("Abrir carpeta", "Open folder")).clicked() {
-                    reveal(path);
-                }
-                if short {
-                    self.another(ui, t!("Crear otro…", "Create another…"));
-                    ui.add(Label::new(name(path)).truncate());
-                }
-            }
-            State::Cancelled => {
-                ui.label(t!(
-                    "Cancelado. A y B siguen igual.",
-                    "Cancelled. A and B are unchanged."
-                ));
-                if short {
-                    self.another(ui, t!("Crear MKV…", "Create MKV…"));
-                }
-            }
-            State::Failed(e) => {
-                if short {
-                    self.another(ui, t!("Volver a intentar", "Try again"));
-                }
-                let text = RichText::new(tf!("No se pudo crear: {e}", "Could not create: {e}"));
-                let text = text.color(palette(ui).error);
-                if short {
-                    brief(ui, text);
-                } else {
-                    ui.label(text);
-                }
             }
         }
     }
-    // Vuelve al formulario con el offset y las pistas de ahora.
-    fn another(&mut self, ui: &mut Ui, text: &str) {
-        if ui.button(text).clicked() {
-            // Tras un fallo se conserva lo ya elegido.
-            if let Some(job) = self.creator.job.take()
-                && matches!(job.state(), State::Done { .. })
-            {
-                self.creator.files = Files::default();
-            }
-            self.creator.open = true;
+    fn new_button(&mut self, ui: &mut Ui) {
+        let used = self.slots.iter().any(|s| !s.path.as_os_str().is_empty());
+        if ui
+            .add_enabled(used, button(ui, say!("Nuevo", "New")))
+            .on_hover_text(t!(
+                "Cierra A y B para empezar con otros archivos. Lo medido se recupera al volver a abrirlos.",
+                "Close A and B to start with other files. Measurements come back when you open them again."
+            ))
+            .clicked()
+        {
+            self.start_over();
+            ui.ctx().request_repaint();
         }
+    }
+    /// Como recién abierto. Un MKV que se está creando sigue su curso.
+    fn start_over(&mut self) {
+        self.sync_memory(true);
+        self.reset();
+        self.slots = Default::default();
+        let App { center, span, .. } = App::default();
+        (self.center, self.span) = (center, span);
+        self.creator = Creator {
+            tool: self.creator.tool.take(),
+            job: self.creator.job.take().filter(Job::busy),
+            ..Default::default()
+        };
+    }
+    /// Avance de lo que se está creando.
+    fn progress(&mut self, ui: &mut Ui, state: &State, short: bool) {
+        let job = self.creator.job.as_ref().unwrap();
+        let (n, text) = match state {
+            State::Working(n) => (*n, tf!("Creando {n} %", "Creating {n}%")),
+            _ => (
+                100,
+                t!("Comprobando el archivo…", "Checking the file…").into(),
+            ),
+        };
+        ui.add(
+            ProgressBar::new(n as f32 / 100.)
+                .desired_width(if short { 220. } else { 560. })
+                .text(text),
+        );
+        if job.cancelling() {
+            ui.label(t!("Cancelando…", "Cancelling…"));
+        } else if ui.button(t!("Cancelar", "Cancel")).clicked() {
+            job.cancel();
+        }
+        if short {
+            ui.add(Label::new(name(job.output())).truncate());
+        }
+    }
+    // Abre el formulario con el offset y las pistas de ahora.
+    fn begin(&mut self) {
+        // Tras un fallo se conserva lo ya elegido.
+        let last = self.creator.job.take();
+        if last.is_none_or(|job| matches!(job.state(), State::Done { .. })) {
+            self.creator.files = Files::default();
+        }
+        self.creator.open = true;
     }
     fn outcome(&mut self, ui: &mut Ui, state: &State) {
         match state {
@@ -495,19 +514,32 @@ impl App {
             }
             State::Done { path, warnings } => {
                 page(ui, |ui| {
+                    created(ui, warnings);
                     ui.label(path.display().to_string());
                     for w in warnings {
                         ui.colored_label(palette(ui).b, &**w);
                     }
                 });
                 line(ui, |ui| {
-                    self.progress(ui, state, false);
-                    self.another(ui, t!("Crear otro…", "Create another…"));
+                    if ui.add(main_button(ui, say!("Aceptar", "OK"))).clicked() {
+                        self.creator.open = false;
+                    }
+                    folder(ui, path);
                 });
             }
             State::Cancelled | State::Failed(_) => {
-                page(ui, |ui| self.progress(ui, state, false));
-                line(ui, |ui| self.another(ui, t!("Volver", "Back")));
+                page(ui, |ui| match state {
+                    State::Failed(e) => {
+                        let text = tf!("No se pudo crear: {e}", "Could not create: {e}");
+                        ui.colored_label(palette(ui).error, text)
+                    }
+                    _ => ui.label(cancelled()),
+                });
+                line(ui, |ui| {
+                    if ui.button(t!("Volver", "Back")).clicked() {
+                        self.begin();
+                    }
+                });
             }
         }
     }
@@ -1057,45 +1089,87 @@ mod tests {
         click(&mut app, &ctx, back.rect.center());
         assert!(app.creator.job.is_none());
         assert_eq!(on(&app), [false, true]);
-        // «Crear otro…» y abrir de nuevo empiezan de cero.
+        // Crear otro y abrir de nuevo empiezan de cero.
         app.creator.files = Files::default();
         app.prepare();
         assert!(app.creator.kept.is_empty() && app.creator.rows.is_empty());
         load(&mut app);
         assert_eq!(on(&app), [true, true]);
     }
+    fn done(warnings: Vec<Say>) -> State {
+        let path = "salida.mkv".into();
+        State::Done { path, warnings }
+    }
+    fn ended(app: &mut App, state: State) {
+        app.creator.job = Some(Job::ended(state, "salida.mkv".into()));
+    }
+    fn press(app: &mut App, ctx: &Context, button: &str) {
+        for _ in 0..3 {
+            frame(app, ctx, vec![]);
+        }
+        let all = frame(app, ctx, vec![]);
+        let mut found = all.iter().filter(|t| t.text == button);
+        let at = found.next().expect(button).rect.center();
+        click(app, ctx, at);
+    }
     // El botón de la barra borra el trabajo terminado con la ventana abierta o por abrir.
     #[test]
     fn empezar_otro_desde_la_barra() {
-        let path = PathBuf::from("nuevo.mkv");
-        let warnings = vec![];
-        for (state, button) in [
-            (
-                State::Done {
-                    path: path.clone(),
-                    warnings,
-                },
-                "Crear otro…",
-            ),
-            (State::Cancelled, "Crear MKV…"),
-            (State::Failed(say!("falla", "failure")), "Volver a intentar"),
-        ] {
+        let failed = State::Failed(say!("falla", "failure"));
+        for state in [done(vec![]), State::Cancelled, failed] {
             for open in [false, true] {
                 let mut app = app();
                 load(&mut app);
                 app.creator.open = open;
-                app.creator.job = Some(Job::ended(state.clone(), path.clone()));
-                let ctx = Context::default();
-                for _ in 0..3 {
-                    frame(&mut app, &ctx, vec![]);
-                }
-                let all = frame(&mut app, &ctx, vec![]);
-                let found = all.iter().filter(|t| t.text == button);
-                let found = found.min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
-                click(&mut app, &ctx, found.unwrap().rect.center());
-                assert!(app.creator.job.is_none() && app.creator.open, "{button}");
+                app.creator.job = Some(Job::ended(state.clone(), "salida.mkv".into()));
+                press(&mut app, &Context::default(), "Crear MKV…");
+                assert!(app.creator.job.is_none() && app.creator.open);
             }
         }
+    }
+    #[test]
+    fn aceptar_vuelve_y_nuevo_empieza_de_cero() {
+        let mut app = app();
+        load(&mut app);
+        let ctx = Context::default();
+        app.offset = 2500.;
+        app.points = vec![(30., 2500., Some(0.9))];
+        app.creator.job = Some(Job::ended(done(vec![]), "salida.mkv".into()));
+        press(&mut app, &ctx, "Aceptar");
+        // La barra sigue diciendo qué se creó.
+        assert!(!app.creator.open && app.creator.job.is_some());
+        assert!(text(&mut app).contains("MKV creado"));
+        press(&mut app, &ctx, "Nuevo");
+        assert!(app.creator.job.is_none() && !app.creator.open);
+        assert!(app.slots.iter().all(|s| s.path.as_os_str().is_empty()));
+        assert!(app.offset == 0. && app.points.is_empty() && app.creator.sources.is_none());
+        assert!(text(&mut app).contains("Abre A y B para crear"));
+        // Sin nada abierto no hay nada que cerrar.
+        app.offset = 1.;
+        press(&mut app, &ctx, "Nuevo");
+        assert_eq!(app.offset, 1.);
+    }
+    #[test]
+    fn nuevo_no_corta_lo_que_se_esta_creando() {
+        let (stop, wait) = mpsc::channel::<()>();
+        let worker = thread::spawn(move || _ = wait.recv());
+        let mut app = app();
+        load(&mut app);
+        app.creator.open = false;
+        app.creator.job = Some(Job::running(worker, "salida.mkv".into()));
+        let ctx = Context::default();
+        press(&mut app, &ctx, "Nuevo");
+        assert!(
+            app.creator
+                .job
+                .as_ref()
+                .is_some_and(|j| j.busy() && !j.cancelling())
+        );
+        assert!(app.slots[0].path.as_os_str().is_empty());
+        // Se puede volver a ver su avance, y la barra sigue ahí.
+        press(&mut app, &ctx, "Ver");
+        assert!(app.creator.open);
+        drop(stop);
     }
     #[test]
     fn la_predeterminada_de_b_quita_la_de_a() {
@@ -1124,7 +1198,7 @@ mod tests {
                 .to_vec()
         };
         type State = (&'static str, fn(&mut App));
-        let changes: [State; 11] = [
+        let changes: [State; 15] = [
             ("sin medir", |_| {}),
             ("a mano", |app| app.offset = 2500.),
             ("velocidad", speed),
@@ -1147,6 +1221,18 @@ mod tests {
                 app.creator.rows[0].language = "?".into();
             }),
             ("leyendo", |app| app.creator.sources = None),
+            ("creado", |app| ended(app, done(vec![]))),
+            ("creado con avisos", |app| {
+                ended(app, done(vec![say!("Un aviso", "A warning")]));
+                app.creator.open = false;
+            }),
+            ("cancelado", |app| ended(app, remux::State::Cancelled)),
+            ("falló", |app| {
+                ended(
+                    app,
+                    remux::State::Failed(say!("No hay espacio", "Not enough space")),
+                )
+            }),
             ("sin mkvmerge", |app| {
                 app.creator.tool = Some(None);
                 app.creator.open = false;

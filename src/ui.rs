@@ -1904,9 +1904,11 @@ pub fn run(paths: Vec<String>) -> Result<()> {
     for (slot, path) in app.slots.iter_mut().zip(paths) {
         slot.open(path.into(), None)
     }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))?;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_app_id("mkv-offset")
+            .with_icon(icon)
             .with_inner_size([1540., 820.])
             .with_min_inner_size([1100., 680.]),
         ..Default::default()
@@ -1952,7 +1954,7 @@ mod tests {
         all
     }
     // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
-    const STILL: [[&str; 2]; 45] = [
+    const STILL: [[&str; 2]; 46] = [
         ["A   Video principal", "A   Main video"],
         ["B   Audio o subtítulos", "B   Audio or subtitles"],
         ["Abrir…", "Open…"],
@@ -1992,6 +1994,7 @@ mod tests {
         ["Puntos de medición", "Measured points"],
         ["Copiar offset", "Copy offset"],
         ["Crear MKV…", "Create MKV…"],
+        ["Nuevo", "New"],
         ["Video A", "Video A"],
         ["« 1 fot.", "« 1 frame"],
         ["1 fot. »", "1 frame »"],

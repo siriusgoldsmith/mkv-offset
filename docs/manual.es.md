@@ -38,6 +38,8 @@ Durante la reproducción, el video sigue al cabezal: si el decodificador se atra
 
 Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya sincronizadas. De A vienen marcados todos los audios y subtítulos: desmarca los que no quieras. El video, los capítulos y los adjuntos de A se copian siempre. Si con lo elegido no queda ningún audio, lo avisa y pide confirmarlo. De B viene marcada la pista que estás midiendo. Para cada una de B puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
 
+Al terminar, **Aceptar** vuelve a la ventana principal, y la barra de abajo muestra el nombre del archivo creado. **Nuevo**, abajo a la derecha, cierra A y B para empezar con otros archivos. Lo medido queda guardado y se recupera al volver a abrir el mismo par. Si un MKV aún se está creando, sigue su curso.
+
 Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y, en Windows, en `Archivos de programa\MKVToolNix`. En Linux instala el paquete `mkvtoolnix`. Si no está, el resto del programa funciona igual.
 
 - **A y B no se tocan, y nunca se reemplaza un archivo.** Si el nombre ya existe, hay que elegir otro. Se escribe en un temporal `mkv-offset-….tmp` en la carpeta de destino, que recibe su nombre definitivo solo si todo salió bien. Al cancelar, fallar o cerrar la ventana se borra. Un corte de luz, apagar el equipo a mitad de la copia o terminar el programa a la fuerza puede dejarlo: bórralo a mano.
