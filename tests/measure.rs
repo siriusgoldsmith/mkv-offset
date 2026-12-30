@@ -55,6 +55,29 @@ fn measure_examples() {
         }
     }
 }
+/// El ffmpeg incluido se saca y funciona sin ninguno en el PATH.
+#[test]
+#[ignore = "Requiere testdata"]
+#[cfg(all(target_os = "linux", feature = "portable"))]
+fn measure_portable() {
+    let data = std::env::temp_dir().join(format!("mkv-offset-portable-{}", std::process::id()));
+    let out = Command::new(env!("CARGO_BIN_EXE_mkv-offset"))
+        .args(["measure", "testdata/A.mkv", "0"])
+        .args(["testdata/B1_plus2500.mkv", "0", "--at", "60"])
+        .env("XDG_DATA_HOME", &data)
+        .env("PATH", "")
+        .output();
+    let made = data.join("mkv-offset").read_dir().map(|d| d.count());
+    std::fs::remove_dir_all(&data).unwrap();
+    let out = out.unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{error}");
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let offset = v["points"][0]["offset_ms"].as_f64().unwrap();
+    assert!((offset - 2500.).abs() <= 2., "{v}");
+    // La carpeta y su bloqueo.
+    assert_eq!(made.unwrap(), 2);
+}
 /// Misma música y efectos, voces distintas: 5.1, estéreo y cruzado.
 #[test]
 #[ignore = "Requiere ffmpeg, ffprobe y testdata (generate_dubs.sh)"]
