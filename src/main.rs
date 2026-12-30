@@ -12,6 +12,7 @@ mod settings;
 mod spectrogram;
 mod subs;
 mod survey;
+mod system;
 mod tools;
 mod ui;
 mod video;

@@ -5,6 +5,11 @@ use std::{
     process::Command,
 };
 const EXE: &str = env!("CARGO_BIN_EXE_mkv-offset");
+const MKVMERGE: &str = if cfg!(windows) {
+    r"C:\Program Files\MKVToolNix\mkvmerge.exe"
+} else {
+    "mkvmerge"
+};
 struct Dir(PathBuf);
 impl Dir {
     fn new(name: &str) -> Self {
@@ -28,11 +33,7 @@ fn run(args: &[&str]) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 fn identify(path: &Path) -> Value {
-    let out = Command::new(r"C:\Program Files\MKVToolNix\mkvmerge.exe")
-        .arg("-J")
-        .arg(path)
-        .output()
-        .unwrap();
+    let out = Command::new(MKVMERGE).arg("-J").arg(path).output().unwrap();
     serde_json::from_slice(&out.stdout).unwrap()
 }
 fn create(a: &str, b: &str, offset: f64, tracks: &str, out: &Path) -> Value {
@@ -174,14 +175,13 @@ fn sincronia_subtitulos() {
 #[ignore = "Requiere mkvmerge, ffmpeg y testdata"]
 fn a_queda_igual() {
     let dir = Dir::new("igual");
-    let mkvmerge = r"C:\Program Files\MKVToolNix\mkvmerge.exe";
     let chapters = dir.0.join("cap.txt");
     std::fs::write(&chapters, "CHAPTER01=00:00:00.000\nCHAPTER01NAME=Inicio\nCHAPTER02=00:02:00.000\nCHAPTER02NAME=Medio\n").unwrap();
     let font = dir.0.join("fuente.ttf");
     std::fs::write(&font, b"no es una fuente de verdad").unwrap();
     let a = dir.0.join("A con todo.mkv");
     let b = dir.0.join("B con fuente.mkv");
-    let mut cmd = Command::new(mkvmerge);
+    let mut cmd = Command::new(MKVMERGE);
     cmd.arg("-o")
         .arg(&a)
         .args(["--title", "Película", "--chapters"]);
@@ -199,7 +199,7 @@ fn a_queda_igual() {
         "2:1",
     ]);
     assert!(cmd.arg(A).status().unwrap().success());
-    let mut cmd = Command::new(mkvmerge);
+    let mut cmd = Command::new(MKVMERGE);
     cmd.arg("-o").arg(&b).args([
         "--title",
         "Otro",

@@ -1,14 +1,17 @@
 //! ffmpeg y ffprobe dentro del ejecutable (feature `portable`). Se sacan una vez a
-//! `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>` y después se reutilizan.
+//! `ffmpeg-<id>`, en la carpeta de datos del programa, y después se reutilizan.
 use crate::lang::{Say, say};
 use anyhow::Result;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::OnceLock,
     thread,
     time::Duration,
 };
+
+#[cfg_attr(windows, path = "included/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "included/linux.rs")]
+mod sys;
 
 struct Pack<'a> {
     /// Identifica el contenido: 16 cifras hexadecimales.
@@ -20,21 +23,8 @@ struct Pack<'a> {
 static PACK: Pack = include!(concat!(env!("OUT_DIR"), "/ffmpeg.rs"));
 
 pub fn prepare() -> Result<PathBuf, Say> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let bases: Vec<_> = local
-        .into_iter()
-        .chain([std::env::temp_dir()])
-        .map(|b| b.join("mkv-offset"))
-        .collect();
-    let dir = PACK.unpack_first(&bases, std::process::id())?;
-    // Con un archivo abierto, Windows no deja renombrar la carpeta: así otra versión no la borra
-    // mientras este programa siga abierto.
-    if let Ok(file) = fs::File::open(dir.join(PACK.files[0].0)) {
-        let _ = IN_USE.set(file);
-    }
-    Ok(dir)
+    sys::prepare(&PACK)
 }
-static IN_USE: OnceLock<fs::File> = OnceLock::new();
 
 /// Se borra sola: si todo salió bien, ya tiene otro nombre.
 struct Temp(PathBuf);
@@ -73,7 +63,7 @@ impl Pack<'_> {
         if self.bad(&dir).next().is_some() {
             fs::create_dir_all(base)?;
             let temp = Temp(base.join(format!("ffmpeg-{}.{pid}.tmp", self.id)));
-            // Windows reutiliza los números de proceso: puede ser un resto de otra vez.
+            // El sistema reutiliza los números de proceso: puede ser un resto de otra vez.
             let _ = fs::remove_dir_all(&temp.0);
             fs::create_dir(&temp.0)?;
             self.write(&temp.0)?;
@@ -96,7 +86,7 @@ impl Pack<'_> {
         // La ventana con que los comprime build.rs. Por defecto se admite hasta 27.
         data.window_log_max(28)?;
         for &(name, size) in self.files {
-            let mut file = fs::File::create(dir.join(name))?;
+            let mut file = sys::create(&dir.join(name))?;
             let n = io::copy(&mut io::Read::take(&mut data, size), &mut file)?;
             anyhow::ensure!(n == size, say!("datos incompletos", "incomplete data"));
             // Tras un corte de luz podría quedar con su tamaño pero sin contenido, y eso no se
@@ -148,9 +138,9 @@ impl Pack<'_> {
                     let _ = fs::remove_dir_all(path);
                 }
             } else if rest.is_empty() && id != self.id {
-                // En uso no se puede renombrar: así queda entera y no a medio borrar.
+                // Primero otro nombre: en uso queda entera y no a medio borrar.
                 let old = path.with_extension("old.tmp");
-                if fs::rename(&path, &old).is_ok() {
+                if sys::retire(base, id, &path, &old) {
                     let _ = fs::remove_dir_all(old);
                 }
             }
@@ -167,18 +157,20 @@ mod tests {
     };
     use std::time::SystemTime;
 
-    const ID: &str = "0123456789abcdef";
+    pub const ID: &str = "0123456789abcdef";
     const FILES: [(&str, u64); 3] = [("ffmpeg.exe", 300_000), ("ffprobe.exe", 5), ("L.txt", 3)];
+    // Lo que deja cada sistema para saber si una versión está abierta.
+    const LOCKS: bool = cfg!(target_os = "linux");
     fn content() -> [Vec<u8>; 3] {
         let long = (0..300_000u32)
             .map(|i| (i.wrapping_mul(i) >> 7) as u8)
             .collect();
         [long, b"probe".into(), b"GPL".into()]
     }
-    fn data() -> Vec<u8> {
+    pub fn data() -> Vec<u8> {
         zstd::encode_all(&content().concat()[..], 3).unwrap()
     }
-    fn small(data: &[u8]) -> Pack<'_> {
+    pub fn small(data: &[u8]) -> Pack<'_> {
         Pack {
             id: ID,
             files: &FILES,
@@ -265,27 +257,21 @@ mod tests {
         let recent = format!("{old}.7.tmp");
         let dead = format!("{old}.8.tmp");
         let copy = format!("{old}.copia.tmp");
-        let used = "ffmpeg-00000000000000cc";
+        let used_id = "00000000000000cc";
+        let used = &format!("ffmpeg-{used_id}");
         for name in [old, &recent, &dead, &copy, used, "ffmpeg-mio", "otra"] {
             make(name);
         }
         // Otra versión abierta.
-        let in_use = fs::File::open(base.join(used).join("algo")).unwrap();
+        let in_use = sys::tests::in_use(base, used_id);
         fs::write(base.join("ajustes.json"), "{}").unwrap();
         fs::write(base.join("ffmpeg-00000000000000bb"), "archivo").unwrap();
-        // Una carpeta no se abre para cambiarle la fecha sin este permiso.
-        use std::os::windows::fs::OpenOptionsExt;
         for name in [&dead, &copy] {
-            fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(0x02000000) // FILE_FLAG_BACKUP_SEMANTICS
-                .open(base.join(name))
-                .unwrap()
-                .set_modified(SystemTime::now() - Duration::from_secs(2 * 3600))
-                .unwrap();
+            let modified = SystemTime::now() - Duration::from_secs(2 * 3600);
+            sys::tests::set_age(&base.join(name), modified);
         }
         small(&data()).unpack(base, 1).unwrap();
-        let mut left = [
+        let mut left = vec![
             recent.as_str(),
             &copy,
             used,
@@ -295,6 +281,12 @@ mod tests {
             "otra",
             "ajustes.json",
         ];
+        if LOCKS {
+            left.extend([
+                "ffmpeg-00000000000000aa.lock",
+                "ffmpeg-00000000000000cc.lock",
+            ]);
+        }
         left.sort();
         assert_eq!(names(base), left);
         assert!(base.join(used).join("algo").exists());
@@ -324,7 +316,7 @@ mod tests {
         ]) {
             with(lang, || {
                 for dir in &bad {
-                    // Con la causa de Windows detrás.
+                    // Con la causa del sistema detrás.
                     let start = format!("{start} {}: ", dir.display());
                     let (_, cause) = e.split_once(&start).unwrap_or_else(|| panic!("{e}"));
                     assert!(cause.contains("os error"), "{e}");
@@ -341,10 +333,15 @@ mod tests {
     fn los_incluidos_son_los_de_dist() {
         let tmp = Dir::new("incluidos-reales");
         let dir = PACK.unpack(&tmp.0, 1).unwrap();
+        let from = if cfg!(target_os = "linux") {
+            "dist/ffmpeg-linux"
+        } else {
+            "dist/ffmpeg"
+        };
         for &(name, size) in PACK.files {
             let bytes = fs::read(dir.join(name)).unwrap();
             assert_eq!(bytes.len() as u64, size);
-            assert!(bytes == fs::read(Path::new("dist/ffmpeg").join(name)).unwrap());
+            assert!(bytes == fs::read(Path::new(from).join(name)).unwrap());
         }
         assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
     }

@@ -194,10 +194,7 @@ pub struct Store {
 }
 impl Store {
     pub fn open() -> Option<Self> {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
-        Some(Self::at(base.join("mkv-offset").join("mediciones.json")))
+        Some(Self::at(crate::system::data_dir()?.join("mediciones.json")))
     }
     pub fn at(file: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel();

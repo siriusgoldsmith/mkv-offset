@@ -19,7 +19,7 @@ pub enum Lang {
 }
 impl Lang {
     pub const ALL: [Self; 2] = [Self::Es, Self::En];
-    /// Como se guarda en los ajustes y como lo entiende mkvmerge.
+    /// Como se guarda en los ajustes y como lo entiende mkvmerge en Windows.
     pub fn code(self) -> &'static str {
         match self {
             Self::Es => "es",
@@ -36,16 +36,9 @@ impl Lang {
             Self::En => "English",
         }
     }
-    /// El de Windows: español si lo está en cualquiera de sus variantes; si no, inglés.
+    /// El del sistema: español si lo está en cualquiera de sus variantes; si no, inglés.
     pub fn system() -> Self {
-        const SPANISH: u16 = 0x0a;
-        let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-        // Los 10 bits bajos son el idioma y el resto, el país.
-        if id & 0x3ff == SPANISH {
-            Self::Es
-        } else {
-            Self::En
-        }
+        crate::system::language()
     }
 }
 
@@ -108,6 +101,8 @@ impl fmt::Debug for Say {
         fmt::Debug::fmt(&**self, f)
     }
 }
+
+impl std::error::Error for Say {}
 
 macro_rules! t {
     ($es:literal, $en:literal $(,)?) => {

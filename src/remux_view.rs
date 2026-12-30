@@ -6,6 +6,7 @@ use crate::{
         self, Added, Entry, Job, Kind, Plan, Source, State,
         judge::{Measured, Verdict, judge, low},
     },
+    system::{EXE, extensions, reveal},
 };
 use std::path::Path;
 
@@ -227,16 +228,6 @@ fn contents(s: &Source) -> String {
     .collect();
     parts.join(", ")
 }
-fn reveal(path: &Path) {
-    let mut c = std::process::Command::new("explorer.exe");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Explorer no entiende el entrecomillado habitual de los argumentos.
-        c.raw_arg(format!("/select,\"{}\"", path.display()));
-    }
-    let _ = c.spawn();
-}
 fn name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
@@ -360,9 +351,9 @@ impl App {
                     if ui.button(t!("Buscar de nuevo", "Search again")).clicked() {
                         self.creator.tool = None;
                     }
-                    let text = t!(
-                        "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe.",
-                        "mkvmerge is missing. Install MKVToolNix or put mkvmerge.exe next to mkv-offset.exe."
+                    let text = tf!(
+                        "Falta mkvmerge. Instala MKVToolNix o deja mkvmerge{EXE} junto a mkv-offset{EXE}.",
+                        "mkvmerge is missing. Install MKVToolNix or put mkvmerge{EXE} next to mkv-offset{EXE}."
                     );
                     let color = palette(ui).b;
                     brief(ui, RichText::new(text).color(color));
@@ -753,7 +744,7 @@ impl App {
             tag(ui, say!("Guardar como", "Save as"));
             if ui.add(button(ui, say!("Cambiar…", "Change…"))).clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Matroska", &["mkv"])
+                    .add_filter("Matroska", &extensions(&["mkv"]))
                     .set_directory(c.output.parent().unwrap_or(Path::new("")))
                     .set_file_name(name(&c.output))
                     .save_file()

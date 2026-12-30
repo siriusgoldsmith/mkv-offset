@@ -1,19 +1,16 @@
 //! Crea un MKV nuevo con mkvmerge: lo de A, salvo lo que se quite, más las pistas elegidas de B. No depende de la interfaz.
 //! Lo único que se borra es el temporal propio (`Temp`), y nada se renombra encima de otro archivo.
-use crate::lang::{self, Say, say, t, tf};
+use crate::{
+    lang::{Say, say, t, tf},
+    system::EXE,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     env,
     ffi::OsString,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read},
-    os::windows::{
-        ffi::OsStrExt,
-        fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
-    },
     path::{Path, PathBuf, absolute},
     process::{self, Child, ChildStdout, Command, Stdio},
     sync::{
@@ -23,32 +20,21 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use windows_sys::Win32::{
-    Foundation::*,
-    Storage::FileSystem::*,
-    System::{Console::SetConsoleCtrlHandler, JobObjects::*, Threading::*},
-};
 
 pub mod judge;
+#[cfg_attr(windows, path = "remux/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "remux/linux.rs")]
+mod sys;
 
-/// mkvmerge.exe junto a este ejecutable, en el PATH o instalado con MKVToolNix.
+/// mkvmerge junto a este ejecutable, en el PATH o, en Windows, instalado con MKVToolNix.
 pub fn find() -> Option<PathBuf> {
     let local = env::current_exe()
         .ok()
         .and_then(|p| Some(p.parent()?.to_owned()));
-    let path = env::var_os("PATH").unwrap_or_default();
-    let cwd = fs::canonicalize(".").ok();
-    let dirs =
-        env::split_paths(&path).filter(|p| p.is_absolute() && fs::canonicalize(p).ok() != cwd);
-    let installed = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"]
-        .into_iter()
-        .filter_map(env::var_os)
-        .map(|p| PathBuf::from(p).join("MKVToolNix"));
     local
         .into_iter()
-        .chain(dirs)
-        .chain(installed)
-        .map(|p| p.join("mkvmerge.exe"))
+        .chain(sys::folders())
+        .map(|p| p.join(format!("mkvmerge{EXE}")))
         .find(|p| p.is_absolute() && p.is_file())
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -214,17 +200,15 @@ fn inspect(tool: &Path, path: &Path, c: &Control) -> Result<Source> {
     let size = fs::metadata(&path)?.len();
     let mut data = vec![];
     let code = c.run(
-        Command::new(tool)
-            .args(["--ui-language", lang::current().code(), "-J"])
-            .arg(&path),
-        NORMAL_PRIORITY_CLASS,
+        sys::mkvmerge(tool).arg("-J").arg(&path),
+        false,
         |mut out| {
             out.read_to_end(&mut data)?;
             Ok(())
         },
     )?;
     ensure!(
-        matches!(code, 0 | 1),
+        matches!(code, Some(0 | 1)),
         "mkvmerge: {}",
         String::from_utf8_lossy(&data)
     );
@@ -391,7 +375,7 @@ fn named(path: &Path, suffix: &str) -> PathBuf {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    while stem.encode_utf16().count() + suffix.encode_utf16().count() + 4 > 255 {
+    while sys::length(&stem) + sys::length(suffix) + 4 > 255 {
         stem.pop();
     }
     path.with_file_name(format!("{stem}{suffix}.mkv"))
@@ -410,61 +394,24 @@ pub fn suggest(a: &Path) -> PathBuf {
     }
     unreachable!()
 }
-fn identity(f: &File) -> io::Result<(u32, u32, u32)> {
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok((
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-    ))
-}
 fn same(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(fs::canonicalize(a)? == fs::canonicalize(b)?
-        || identity(&File::open(a)?)? == identity(&File::open(b)?)?)
+        || sys::identity(&File::open(a)?)? == sys::identity(&File::open(b)?)?)
 }
 pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
     let raw = output
         .to_str()
         .with_context(|| say!("Nombre inválido", "Invalid name"))?;
-    let name = raw.rsplit(['\\', '/']).next().unwrap_or_default();
-    ensure!(
-        !name.is_empty()
-            && !name.ends_with(['.', ' '])
-            && !name
-                .chars()
-                .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c)),
-        say!("Nombre de archivo inválido", "Invalid file name")
-    );
-    let base = name
-        .split('.')
-        .next()
-        .unwrap()
-        .trim_end()
-        .to_ascii_uppercase();
-    ensure!(
-        !matches!(
-            base.as_str(),
-            "CON" | "AUX" | "NUL" | "PRN" | "CONIN$" | "CONOUT$"
-        ) && !["COM", "LPT"]
-            .iter()
-            .any(|p| base
-                .strip_prefix(p)
-                .is_some_and(|n| n.chars().count() == 1 && "123456789¹²³".contains(n))),
-        say!("Nombre reservado", "Reserved name")
-    );
+    sys::check_name(raw)?;
     let mut out = output.to_owned();
-    if !name.to_ascii_lowercase().ends_with(".mkv") {
+    if !raw.to_ascii_lowercase().ends_with(".mkv") {
         out.as_mut_os_string().push(".mkv")
     }
+    let name = out
+        .file_name()
+        .with_context(|| say!("Falta nombre", "Missing name"))?;
     ensure!(
-        out.file_name()
-            .with_context(|| say!("Falta nombre", "Missing name"))?
-            .encode_wide()
-            .count()
-            <= 255,
+        sys::length(&name.to_string_lossy()) <= 255,
         say!("Nombre demasiado largo", "Name too long")
     );
     let out = absolute(out)?;
@@ -495,21 +442,6 @@ pub fn check_output(output: &Path, a: &Path, b: &Path) -> Result<PathBuf> {
         }
     }
 }
-fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain([0]).collect()
-}
-fn free(dir: &Path) -> Option<u64> {
-    let mut available = 0;
-    (unsafe {
-        GetDiskFreeSpaceExW(
-            wide(dir).as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    } != 0)
-        .then_some(available)
-}
 fn retry(start: Instant) -> bool {
     if start.elapsed() >= Duration::from_secs(2) {
         return false;
@@ -521,7 +453,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Temp {
     path: PathBuf,
     file: Option<File>,
-    id: Option<(u32, u32, u32)>,
+    id: Option<sys::Id>,
     armed: bool,
 }
 impl Temp {
@@ -534,42 +466,29 @@ impl Temp {
             process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        // Impide sustituir el temporal mientras mkvmerge lo tiene por nombre.
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .open(&path)
-            .with_context(|| {
-                say!(
-                    "No se puede escribir en {}",
-                    "Cannot write to {}",
-                    dir.display()
-                )
-            })?;
+        let file = sys::create(&path).with_context(|| {
+            say!(
+                "No se puede escribir en {}",
+                "Cannot write to {}",
+                dir.display()
+            )
+        })?;
         let mut temp = Self {
             path,
             id: None,
             file: None,
             armed: true,
         };
-        temp.id = Some(identity(&file)?);
+        temp.id = Some(sys::identity(&file)?);
         temp.file = Some(file);
-        // mkvmerge necesita que soltemos el permiso de escritura.
-        temp.file = Some(
-            OpenOptions::new()
-                .read(true)
-                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-                .open(&temp.path)?,
-        );
+        sys::hold(&mut temp.file, &temp.path)?;
         Ok(temp)
     }
     fn publish(&mut self, out: &Path, c: &Control) -> Result<PathBuf> {
         let dir = self.path.parent().unwrap();
         let start = Instant::now();
         let mut n = 1u64;
-        let file = self.file.take().unwrap();
-        drop(file);
+        sys::release(&mut self.file);
         loop {
             c.check()?;
             let dest = if n == 1 {
@@ -578,11 +497,7 @@ impl Temp {
                 named(out, &format!(" ({n})"))
             };
             let path = dir.join(dest.file_name().unwrap());
-            let id = OpenOptions::new()
-                .access_mode(FILE_READ_ATTRIBUTES)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&self.path)
-                .and_then(|f| identity(&f));
+            let id = sys::identity_at(&self.path);
             if id.is_err() && retry(start) {
                 continue;
             }
@@ -590,60 +505,24 @@ impl Temp {
                 Some(id?) == self.id,
                 say!("Cambió el temporal", "The temporary file changed")
             );
-            if unsafe { MoveFileExW(wide(&self.path).as_ptr(), wide(&path).as_ptr(), 0) } != 0 {
-                self.armed = false;
-                return Ok(dest);
-            }
-            let e = io::Error::last_os_error();
-            match e.raw_os_error().map(|i| i as u32) {
-                Some(ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS) => n += 1,
-                Some(ERROR_ACCESS_DENIED) if fs::symlink_metadata(&path).is_ok() => n += 1,
-                Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION) if retry(start) => (),
-                _ => return Err(e.into()),
+            match sys::publish(&self.path, &path) {
+                Ok(left) => {
+                    self.armed = left;
+                    return Ok(dest);
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) if sys::busy(&e) && retry(start) => (),
+                Err(e) => return Err(e.into()),
             }
         }
     }
-}
-impl Temp {
     /// Borra el temporal. Devuelve false si no se pudo y sigue en el disco.
     fn discard(&mut self) -> bool {
         if !std::mem::take(&mut self.armed) {
             return true;
         }
-        self.file = None;
-        let start = Instant::now();
-        loop {
-            if let Ok(f) = OpenOptions::new()
-                .access_mode(DELETE | FILE_READ_ATTRIBUTES)
-                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(&self.path)
-            {
-                // Si otro archivo ocupa ese nombre, no es nuestro.
-                let id = identity(&f).ok();
-                if id.is_some() && self.id.is_some() && id != self.id {
-                    return true;
-                }
-                let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-                if unsafe {
-                    SetFileInformationByHandle(
-                        f.as_raw_handle(),
-                        FileDispositionInfo,
-                        (&info as *const FILE_DISPOSITION_INFO).cast(),
-                        size_of_val(&info) as u32,
-                    )
-                } != 0
-                {
-                    return true;
-                }
-            } else if fs::symlink_metadata(&self.path)
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-            {
-                return true;
-            }
-            if !retry(start) {
-                return false;
-            }
-        }
+        sys::release(&mut self.file);
+        sys::delete(&self.path, self.id)
     }
 }
 impl Drop for Temp {
@@ -663,32 +542,6 @@ struct Control {
     state: Mutex<State>,
     process: Mutex<(bool, Option<Child>)>,
 }
-fn group() -> io::Result<OwnedHandle> {
-    unsafe {
-        let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if h.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let group = OwnedHandle::from_raw_handle(h);
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            h,
-            JobObjectExtendedLimitInformation,
-            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            size_of_val(&info) as u32,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(group)
-    }
-}
-fn kill(child: &mut Child) {
-    // Con el equipo ocupado, un proceso de prioridad baja tarda muchos segundos hasta en morir.
-    unsafe { SetPriorityClass(child.as_raw_handle(), ABOVE_NORMAL_PRIORITY_CLASS) };
-    let _ = child.kill();
-}
 impl Control {
     fn new() -> Self {
         Self {
@@ -707,40 +560,29 @@ impl Control {
         let mut p = self.process.lock().unwrap();
         p.0 = true;
         if let Some(child) = &mut p.1 {
-            kill(child);
+            sys::kill(child);
         }
     }
     fn set(&self, state: State) {
         *self.state.lock().unwrap() = state
     }
+    /// El código de salida, o `None` si lo mató una señal.
     fn run(
         &self,
         cmd: &mut Command,
-        priority: u32,
+        low: bool,
         read: impl FnOnce(ChildStdout) -> Result<()>,
-    ) -> Result<i32> {
-        let group = group()?;
+    ) -> Result<Option<i32>> {
         self.check()?;
-        let mut child = cmd
-            .creation_flags(CREATE_NO_WINDOW | priority)
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .with_context(|| say!("No se pudo iniciar mkvmerge", "Could not start mkvmerge"))?;
+            .stderr(Stdio::null());
+        let (mut child, _group) = sys::spawn(cmd, low)?;
         let out = child.stdout.take().unwrap();
-        if unsafe { AssignProcessToJobObject(group.as_raw_handle(), child.as_raw_handle()) } == 0 {
-            let e = io::Error::last_os_error();
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(e).with_context(|| {
-                say!("No se pudo proteger mkvmerge", "Could not protect mkvmerge")
-            });
-        }
         {
             let mut p = self.process.lock().unwrap();
             if p.0 {
-                kill(&mut child);
+                sys::kill(&mut child);
             }
             p.1 = Some(child);
         }
@@ -749,12 +591,12 @@ impl Control {
             let mut p = self.process.lock().unwrap();
             let child = p.1.as_mut().unwrap();
             if result.is_err() {
-                kill(child);
+                sys::kill(child);
             }
             if let Some(status) = child.try_wait()? {
                 p.1 = None;
                 result?;
-                return Ok(status.code().unwrap_or(-1));
+                return Ok(status.code());
             }
             drop(p);
             thread::sleep(Duration::from_millis(10))
@@ -762,7 +604,9 @@ impl Control {
     }
 }
 static JOBS: Mutex<Vec<Weak<Control>>> = Mutex::new(Vec::new());
-unsafe extern "system" fn close_console(_: u32) -> i32 {
+/// Al terminar el programa desde fuera: cancela todo y espera hasta 4 s a que se borren los
+/// temporales.
+fn cancel_all() {
     let jobs: Vec<_> = JOBS
         .lock()
         .unwrap()
@@ -783,7 +627,6 @@ unsafe extern "system" fn close_console(_: u32) -> i32 {
     {
         thread::sleep(Duration::from_millis(20))
     }
-    0
 }
 pub struct Job {
     control: Arc<Control>,
@@ -889,9 +732,9 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
     plan.a.path = absolute(&plan.a.path)?;
     plan.b.path = absolute(&plan.b.path)?;
     plan.output = check_output(&plan.output, &plan.a.path, &plan.b.path)?;
-    static HANDLER: OnceLock<bool> = OnceLock::new();
+    static WATCHING: OnceLock<bool> = OnceLock::new();
     ensure!(
-        *HANDLER.get_or_init(|| unsafe { SetConsoleCtrlHandler(Some(close_console), 1) != 0 }),
+        *WATCHING.get_or_init(sys::watch_end),
         say!(
             "No se pudo proteger el cierre de consola",
             "Could not handle closing the console"
@@ -907,7 +750,7 @@ pub fn start(tool: &Path, mut plan: Plan) -> Result<Job> {
     let tool = tool.to_owned();
     let output = plan.output.clone();
     let worker = thread::Builder::new().spawn(move || {
-        let result = work(&tool, &plan, &c, free);
+        let result = work(&tool, &plan, &c, sys::free);
         c.set(match result {
             Ok(done) => done,
             Err(_) if c.check().is_err() => State::Cancelled,
@@ -961,10 +804,8 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     let mut errors = vec![];
     let mut percent = 0;
     let code = c.run(
-        Command::new(tool)
-            .args(["--ui-language", lang::current().code()])
-            .args(arguments(p, &temp.path)),
-        BELOW_NORMAL_PRIORITY_CLASS,
+        sys::mkvmerge(tool).args(arguments(p, &temp.path)),
+        true,
         |out| {
             for line in BufReader::new(out).split(b'\n') {
                 let bytes = line?;
@@ -987,6 +828,13 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
         },
     )?;
     c.check()?;
+    let closed = || {
+        say!(
+            "mkvmerge se cerró antes de terminar",
+            "mkvmerge closed before finishing"
+        )
+    };
+    let code = code.with_context(closed)?;
     ensure!(
         matches!(code, 0 | 1),
         say!(
@@ -1006,10 +854,7 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
     // Windows también da código 1 a un proceso que alguien cerró a la fuerza.
     ensure!(
         percent == 100 && (code == 0 || !warnings.is_empty()),
-        say!(
-            "mkvmerge se cerró antes de terminar",
-            "mkvmerge closed before finishing"
-        )
+        closed()
     );
     c.set(State::Checking);
     ensure!(
@@ -1047,6 +892,13 @@ fn build(tool: &Path, p: &Plan, c: &Control, out: &Path, temp: &mut Temp) -> Res
         ))
     }
     let path = temp.publish(out, c)?;
+    if !temp.discard() {
+        warnings.push(say!(
+            "No se pudo borrar el archivo temporal {}: bórralo a mano",
+            "Could not delete the temporary file {}: delete it yourself",
+            temp.path.display()
+        ))
+    }
     if path != out {
         warnings.push(say!(
             "El destino ya existía. Se guardó como {}",
@@ -1119,8 +971,8 @@ pub fn cli(args: &[String]) -> Result<()> {
     let names = opts.get("--tracks").with_context(usage)?;
     let tool = find().with_context(|| {
         say!(
-            "No se encontró mkvmerge. Instala MKVToolNix o deja mkvmerge.exe junto a mkv-offset.exe",
-            "mkvmerge was not found. Install MKVToolNix or put mkvmerge.exe next to mkv-offset.exe"
+            "No se encontró mkvmerge. Instala MKVToolNix o deja mkvmerge{EXE} junto a mkv-offset{EXE}",
+            "mkvmerge was not found. Install MKVToolNix or put mkvmerge{EXE} next to mkv-offset{EXE}"
         )
     })?;
     let a = identify(&tool, Path::new(&args[1]))?;
@@ -1164,7 +1016,10 @@ pub fn cli(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             State::Failed(e) => bail!(e),
-            State::Cancelled => bail!(say!("Cancelado", "Cancelled")),
+            State::Cancelled => {
+                sys::wait_for_end();
+                bail!(say!("Cancelado", "Cancelled"))
+            }
         }
         thread::sleep(Duration::from_millis(100))
     }
@@ -1173,9 +1028,10 @@ pub fn cli(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Dir(PathBuf);
+    use crate::lang;
+    pub struct Dir(pub PathBuf);
     impl Dir {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = env::temp_dir().join(format!(
                 "remux-unit-{}-{}",
                 process::id(),
@@ -1368,14 +1224,20 @@ mod tests {
             assert!(check(n).unwrap_err().to_string().contains("archivo A"))
         }
         assert!(
-            check(r"carpeta.mkv\..\b.MKV")
-                .unwrap_err()
-                .to_string()
-                .contains("archivo B")
+            check(if cfg!(windows) {
+                r"carpeta.mkv\..\b.MKV"
+            } else {
+                "carpeta.mkv/../B.mkv"
+            })
+            .unwrap_err()
+            .to_string()
+            .contains("archivo B")
         );
+        for n in ["otro", "carpeta", "", "a\tb", "a\0b"] {
+            assert!(check(n).is_err(), "{n}")
+        }
+        // Solo Windows los prohíbe.
         for n in [
-            "otro",
-            "carpeta",
             "A.mkv:x.mkv",
             "LPT3.txt",
             "aux",
@@ -1383,11 +1245,32 @@ mod tests {
             "fin.",
             "fin ",
             "a?",
-            "",
         ] {
-            assert!(check(n).is_err(), "{n}")
+            assert_eq!(check(n).is_err(), cfg!(windows), "{n}")
         }
         assert_eq!(check("Peli 2.0")?, d.join("Peli 2.0.mkv"));
+        // El límite de 255 es de letras en Windows y de bytes en Linux.
+        let most = if cfg!(windows) { 251 } else { 125 };
+        assert!(check(&"ñ".repeat(most)).is_ok());
+        assert!(check(&"ñ".repeat(most + 1)).is_err());
+        let long = suggest(&d.join(format!("{}.mkv", "ñ".repeat(most))));
+        assert_eq!(check_output(&long, &a, &b)?, long);
+        Ok(())
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn rutas_de_linux() -> Result<()> {
+        let dir = Dir::new();
+        let d = &dir.0;
+        let a = d.join("Que? Parte 1: X.mkv");
+        fs::write(&a, "a")?;
+        let name = suggest(&a);
+        assert_eq!(name, d.join("Que? Parte 1: X (sincronizado).mkv"));
+        assert_eq!(check_output(&name, &a, &a)?, name);
+        for n in [".", "..", "x/..", "x/", r"x\"] {
+            let e = check_output(&d.join(n), &a, &a);
+            assert_eq!(e.is_err(), n != r"x\", "{n}");
+        }
         Ok(())
     }
     #[test]
@@ -1397,7 +1280,6 @@ mod tests {
         fs::write(&out, "antes")?;
         let mut t = Temp::new(&d.0)?;
         let path = t.path.clone();
-        assert!(OpenOptions::new().access_mode(DELETE).open(&path).is_err());
         drop(t);
         assert!(!path.exists());
         t = Temp::new(&d.0)?;
@@ -1408,7 +1290,7 @@ mod tests {
         assert_eq!(fs::read_to_string(out)?, "antes");
         Ok(())
     }
-    fn real(dir: &Dir) -> Result<(PathBuf, Plan)> {
+    pub fn real(dir: &Path) -> Result<(PathBuf, Plan)> {
         let tool = find().context("Falta mkvmerge")?;
         let a = identify(&tool, Path::new("testdata/C_truehd_minus250.mkv"))?;
         let b = identify(&tool, Path::new("testdata/B1_plus2500.mkv"))?;
@@ -1416,20 +1298,17 @@ mod tests {
         p.tracks[0].id = b.tracks.iter().find(|t| t.kind == Audio).unwrap().id;
         p.a = a;
         p.b = b;
-        p.output = dir.0.join("nuevo.mkv");
+        p.output = dir.join("nuevo.mkv");
         Ok((tool, p))
     }
     fn stop(cancel: bool) -> Result<()> {
         let d = Dir::new();
-        let (tool, p) = real(&d)?;
+        let (tool, p) = real(&d.0)?;
         let job = start(&tool, p)?;
         let start = Instant::now();
-        let (pid, handle) = loop {
+        let merge = loop {
             if let Some(child) = &job.control.process.lock().unwrap().1 {
-                let pid = child.id();
-                let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-                ensure!(!h.is_null(), "No se pudo comprobar el proceso");
-                break (pid, unsafe { OwnedHandle::from_raw_handle(h) });
+                break sys::tests::Watched::new(child.id());
             }
             ensure!(
                 job.busy() && start.elapsed() < Duration::from_secs(120),
@@ -1447,11 +1326,7 @@ mod tests {
             assert_eq!(job.state(), State::Cancelled)
         }
         drop(job);
-        assert_eq!(
-            unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) },
-            WAIT_OBJECT_0,
-            "PID {pid}"
-        );
+        assert!(merge.ended());
         assert_eq!(fs::read_dir(&d.0)?.count(), 0);
         Ok(())
     }
@@ -1465,7 +1340,7 @@ mod tests {
     #[ignore = "Requiere mkvmerge y testdata"]
     fn cierre_forzado() -> Result<()> {
         let d = Dir::new();
-        let (tool, p) = real(&d)?;
+        let (tool, p) = real(&d.0)?;
         let job = start(&tool, p)?;
         while job.busy() {
             if let Some(child) = &mut job.control.process.lock().unwrap().1 {
@@ -1484,7 +1359,7 @@ mod tests {
     #[ignore = "Requiere mkvmerge y testdata"]
     fn quitar() -> Result<()> {
         let d = Dir::new();
-        let (tool, mut p) = real(&d)?;
+        let (tool, mut p) = real(&d.0)?;
         // Ningún archivo de testdata trae varios audios y subtítulos: se unen dos.
         let input = d.0.join("entrada.mkv");
         let [chapters, tags, font] =
@@ -1572,7 +1447,7 @@ mod tests {
     #[ignore = "Requiere mkvmerge y testdata"]
     fn fallos() -> Result<()> {
         let d = Dir::new();
-        let (tool, mut p) = real(&d)?;
+        let (tool, mut p) = real(&d.0)?;
         assert!(
             work(&tool, &p, &Control::new(), |_| Some(0))
                 .unwrap_err()
@@ -1580,11 +1455,11 @@ mod tests {
                 .contains("GB")
         );
         let size = std::mem::replace(&mut p.a.size, 1);
-        let e = work(&tool, &p, &Control::new(), free).unwrap_err();
+        let e = work(&tool, &p, &Control::new(), sys::free).unwrap_err();
         assert!(e.to_string().contains("A cambió"), "{e:#}");
         p.a.size = size;
         p.tracks[0].language = "zz-!!".into();
-        let e = work(&tool, &p, &Control::new(), free).unwrap_err();
+        let e = work(&tool, &p, &Control::new(), sys::free).unwrap_err();
         assert!(e.to_string().contains("zz-!!"), "{e:#}");
         assert_eq!(fs::read_dir(&d.0)?.count(), 0);
         Ok(())

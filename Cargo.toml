@@ -17,14 +17,22 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "defa
 rfd = "0.18"
 cpal = "0.18.2"
 flate2 = "1"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 zstd = { version = "0.13", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wayland", "x11"] }
+libc = "0.2"
+signal-hook = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys ={ version = "=0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
 
 [features]
-# Un solo ejecutable, con ffmpeg y ffprobe adentro. Los toma de dist/ffmpeg/.
+# Un solo ejecutable, con ffmpeg y ffprobe adentro. Los toma de dist/ffmpeg/ o, en Linux,
+# de dist/ffmpeg-linux/.
 portable = ["dep:zstd"]
 
 # Cargo no optimiza lo que usa build.rs, y ahí comprimir tardaría varias veces más.

@@ -84,7 +84,9 @@ fn remux_quita() {
 #[ignore = "Requiere mkvmerge y testdata"]
 fn remux_largo() {
     let d = Dir::new();
-    let folder = d.0.join("á [con espacios]".repeat(9)).join("ñ".repeat(128));
+    // En Linux el nombre de una carpeta no puede pasar de 255 bytes.
+    let n = if cfg!(windows) { 128 } else { 127 };
+    let folder = d.0.join("á [con espacios]".repeat(9)).join("ñ".repeat(n));
     fs::create_dir_all(&folder).unwrap();
     let out = folder.join("película [2].mkv");
     let r = run(
@@ -99,6 +101,40 @@ fn remux_largo() {
     assert_eq!(v["tracks"].as_array().unwrap().len(), 1);
     assert!(out.metadata().unwrap().len() > 0);
     assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+}
+#[test]
+#[ignore = "Requiere mkvmerge y testdata"]
+#[cfg(target_os = "linux")]
+fn remux_nombres_sin_idioma() {
+    for lang in [None, Some("C"), Some("es_CL.UTF-8")] {
+        let d = Dir::new();
+        let [a, b, out] = [
+            "Qué? Parte 1: ñandú 日本語.mkv",
+            "B: \\ «ñ» *.mkv",
+            "Qué? Parte 1: ñandú 日本語 (sincronizado).mkv",
+        ]
+        .map(|n| d.0.join(n));
+        fs::copy("testdata/S_B.mkv", &a).unwrap();
+        fs::copy("testdata/B2_minus800.mkv", &b).unwrap();
+        let mut c = Command::new(env!("CARGO_BIN_EXE_mkv-offset"));
+        for name in ["LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES"] {
+            c.env_remove(name);
+        }
+        if let Some(lang) = lang {
+            c.env("LANG", lang);
+        }
+        // Sin ajustes: el idioma sale de las variables.
+        c.env("XDG_DATA_HOME", &d.0).arg("remux").arg(&a).arg(&b);
+        c.args(["--offset", "100", "--tracks", "a:0", "-o"])
+            .arg(&out);
+        let r = c.output().unwrap();
+        let error = String::from_utf8_lossy(&r.stderr);
+        assert!(r.status.success(), "{lang:?}: {error}");
+        let spanish = lang == Some("es_CL.UTF-8");
+        assert_eq!(error.contains("Completado"), spanish, "{lang:?}: {error}");
+        assert!(out.metadata().unwrap().len() > 0);
+        assert_eq!(fs::read_dir(&d.0).unwrap().count(), 3);
+    }
 }
 #[test]
 #[ignore = "Requiere mkvmerge y testdata"]

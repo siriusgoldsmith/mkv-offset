@@ -220,24 +220,8 @@ pub(super) fn follow_links(ctx: &Context) {
         })
     });
     for url in urls {
-        browse(&url);
+        crate::system::browse(&url);
     }
-}
-fn browse(url: &str) {
-    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (open, url) = (wide("open"), wide(url));
-    let none = std::ptr::null();
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            open.as_ptr(),
-            url.as_ptr(),
-            none,
-            none,
-            SW_SHOWNORMAL,
-        )
-    };
 }
 
 #[cfg(test)]

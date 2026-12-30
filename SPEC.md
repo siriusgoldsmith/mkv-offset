@@ -1,6 +1,6 @@
 # mkv-offset — especificación v1
 
-Herramienta de escritorio en Rust (Windows principalmente) para **medir el offset** entre las pistas de audio de dos MKV
+Herramienta de escritorio en Rust (Windows y Linux x86_64) para **medir el offset** entre las pistas de audio de dos MKV
 (A = referencia, normalmente el remux; B = el otro MKV del que se sacarán audios/subtítulos), cuadrándolos visualmente
 sobre espectrogramas. **Nunca modifica los archivos de entrada**; con el offset medido puede crear un MKV nuevo (ver «Crear el MKV»).
 
@@ -22,6 +22,8 @@ Los tiempos son de **la línea de tiempo del contenedor** (lo que usa mkvmerge),
 
 - `ffprobe` y `ffmpeg` (en esta máquina: 9.1 full build). `tools.rs` los busca junto al ejecutable, luego los incluidos y por último en el PATH. Si faltan, mostrar un error claro en la UI.
 - Feature `portable` (`cargo build --release --features portable`): `build.rs` comprime los tres archivos de `dist/ffmpeg/` en un flujo zstd dentro del ejecutable. `tools/included.rs` los saca una vez a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` o, si no se puede, a `mkv-offset\ffmpeg-<id>\` en la carpeta temporal. Escribe en `ffmpeg-<id>.<pid>.tmp` y renombra. Se reutiliza si los tamaños coinciden; si no, se rehace. Después borra las carpetas de otros id que ningún programa abierto esté usando y los `.tmp` propios de más de una hora.
+- En Linux salen de `dist/ffmpeg-linux/`, quedan ejecutables y solo van a la carpeta de datos, nunca a la temporal, que es de todos. Como ahí se puede renombrar una carpeta en uso, cada programa abierto mantiene un bloqueo compartido sobre `ffmpeg-<id>.lock`, y para borrar esa versión hace falta el exclusivo, sin esperar.
+- `system.rs` reúne lo que cambia con el escritorio. Carpeta de datos: `%LOCALAPPDATA%\mkv-offset` o, en Linux, `$XDG_DATA_HOME/mkv-offset` (si es absoluta) o `~/.local/share/mkv-offset`. Idioma en Linux: la primera no vacía de `LC_ALL`, `LC_MESSAGES` y `LANG`. Enlaces y carpetas se abren ahí con `xdg-open`.
 - La ventana los prepara en un hilo al abrir. `probe` deja listos los dos, así la reproducción, que inicia ffmpeg desde el hilo de la ventana, nunca espera.
 - No usar librerías de decodificación en Rust puro (symphonia, etc.): los remux traen TrueHD, DTS-HD, E-AC3, que no soportan.
 
@@ -110,7 +112,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 - Todo texto de color llega a contraste 4,5:1 sobre los fondos donde aparece (`contraste`). La letra A o B lleva en claro un recuadro del color del carril, porque detrás puede estar lo más oscuro del espectrograma.
 - Espectrograma: magma en oscuro. En claro, del color del carril (silencio) a morado casi negro (fuerte), con luminosidad siempre decreciente.
 - No cambian con el tema la imagen del video, el subtítulo dibujado encima ni el aviso sobre la imagen.
-- El link lo abre `follow_links` con ShellExecute, sin la feature `links` de eframe (28 paquetes más). **Copiar** sí necesita la feature `clipboard`: sin ella el texto no sale del programa.
+- El link lo abre `follow_links` con ShellExecute o `xdg-open`, sin la feature `links` de eframe (28 paquetes más). **Copiar** sí necesita la feature `clipboard`: sin ella el texto no sale del programa.
 
 ### Vistas de los carriles
 
@@ -260,6 +262,16 @@ Medido en 50 pares de pistas de 26 archivos, 6 puntos cada uno, ventana 60 s y r
 - **Se bloquea** con cortes y mientras se buscan. Con otra velocidad se bloquea solo el audio.
 - **Se pide confirmar** sin medición, con poca confianza, con un offset a mano o distinto de los puntos, y si el archivo nuevo quedaría sin audio.
 - **Proceso:** prioridad baja y dentro de un Job Object, para que mkvmerge no sobreviva al programa.
+
+En Linux (`remux/linux.rs`, con las mismas funciones que `remux/windows.rs`):
+
+- **No reemplazar:** `renameat2` con `RENAME_NOREPLACE`. Si el sistema de archivos no lo admite, `link` y luego borrar el temporal. Si tampoco se puede, error: nunca un `rename` normal.
+- **Temporal:** `O_EXCL` y permisos según umask. Queda abierto hasta el final, para que su inodo no pase a otro archivo, y antes de publicar o borrar se comparan dispositivo e inodo sin seguir enlaces. Linux no deja comprobar y renombrar en un solo paso: queda un instante entre ambos. mkvmerge escribe sobre el mismo inodo (comprobado con la versión 92).
+- **mkvmerge no sobrevive:** `PR_SET_PDEATHSIG` con SIGKILL y, después, comparar `getppid` por si el programa ya había muerto. Actúa al terminar el hilo que lo inició, que por eso es el mismo que lo espera.
+- **SIGINT, SIGTERM y SIGHUP:** el manejador solo avisa a un hilo, que cancela, espera hasta 4 s y termina el proceso con esa señal. Si venía ignorada (`nohup`), sigue así. mkvmerge va en su propio grupo: Ctrl+C no le llega directo.
+- **Espacio y prioridad:** `statvfs`, lo disponible para un usuario normal; nice 10.
+- **Nombres:** solo son inválidos vacío, `.`, `..`, `/` y los caracteres de control. Máximo 255 bytes.
+- **Idioma y tildes:** si la configuración regional no existe o no es UTF-8, mkvmerge corta los nombres en la primera tilde: se inicia con `LC_ALL=C.UTF-8`. `--ui-language` usa el código que aparezca en su propia lista (`es` o `es_ES`); si no hay ninguno, se omite.
 
 Error medido entre el offset pedido y el del archivo creado (`tests/remux_sync.rs`, offsets de −1234 a +2500 ms):
 

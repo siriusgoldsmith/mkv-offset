@@ -369,7 +369,7 @@ impl Slot {
                         } else {
                             t!("Matroska y subtítulos", "Matroska and subtitles")
                         },
-                        captions::extensions(i),
+                        &crate::system::extensions(captions::extensions(i)),
                     )
                     .pick_file()
             {
@@ -1849,6 +1849,7 @@ pub fn run(paths: Vec<String>) -> Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_app_id("mkv-offset")
             .with_inner_size([1540., 820.])
             .with_min_inner_size([1100., 680.]),
         ..Default::default()

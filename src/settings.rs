@@ -16,19 +16,15 @@ pub struct Settings {
 }
 impl Settings {
     pub fn open() -> Self {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")));
-        let name = |b: PathBuf| b.join("mkv-offset").join("ajustes.json");
-        base.map_or_else(
+        crate::system::data_dir().map_or_else(
             || Self {
                 lang: Lang::system(),
                 ..Self::default()
             },
-            |b| Self::at(name(b)),
+            |d| Self::at(d.join("ajustes.json")),
         )
     }
-    /// Mientras no se elija idioma, se usa el de Windows.
+    /// Mientras no se elija idioma, se usa el del sistema.
     pub fn at(file: PathBuf) -> Self {
         let value: serde_json::Value = fs::read(&file)
             .ok()

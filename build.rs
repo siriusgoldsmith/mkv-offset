@@ -15,24 +15,37 @@ fn pack() {
         io::Write,
         path::Path,
     };
-    const FILES: [&str; 3] = ["ffmpeg.exe", "ffprobe.exe", "FFMPEG-LICENSE.txt"];
-    let from = Path::new("dist/ffmpeg");
-    for name in FILES {
+    // El sistema para el que se compila, que puede no ser este.
+    let linux = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux");
+    let (from, files) = if linux {
+        (
+            "dist/ffmpeg-linux",
+            ["ffmpeg", "ffprobe", "FFMPEG-LICENSE.txt"],
+        )
+    } else {
+        (
+            "dist/ffmpeg",
+            ["ffmpeg.exe", "ffprobe.exe", "FFMPEG-LICENSE.txt"],
+        )
+    };
+    let from = Path::new(from);
+    for name in files {
         println!("cargo::rerun-if-changed={}", from.join(name).display());
     }
-    let data = FILES.map(|name| {
+    let data = files.map(|name| {
         let path = from.join(name);
         fs::read(&path).unwrap_or_else(|e| {
             panic!(
-                "La feature `portable` necesita {} en dist/ffmpeg/. No se pudo leer {}: {e}",
-                FILES.join(", "),
+                "La feature `portable` necesita {} en {}. No se pudo leer {}: {e}",
+                files.join(", "),
+                from.display(),
                 path.display()
             )
         })
     });
     let mut hash = DefaultHasher::new();
-    (FILES, &data).hash(&mut hash);
-    let sizes: Vec<_> = FILES.iter().zip(&data).map(|(n, d)| (n, d.len())).collect();
+    (files, &data).hash(&mut hash);
+    let sizes: Vec<_> = files.iter().zip(&data).map(|(n, d)| (n, d.len())).collect();
 
     let out = std::env::var_os("OUT_DIR").unwrap();
     let out = Path::new(&out);
