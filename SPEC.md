@@ -61,7 +61,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 
 ## Interfaz
 
-- Dos ranuras de archivo (A: referencia, B: a alinear). Cada una: botón "Abrir…", soporte de arrastrar y soltar el
+- Dos ranuras de archivo (A: video principal, se conserva; B: audio o subtítulos, se sincroniza). Cada una: botón "Abrir…", soporte de arrastrar y soltar el
   archivo sobre la ventana/ranura, y combo de pistas de audio con texto tipo
   `TID 1 · eng · truehd 7.1 48 kHz · "Título" (default)`. Cambiar de pista vuelve a decodificar.
   También aceptar argumentos: `mkv-offset A.mkv B.mkv`.
@@ -73,6 +73,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
   - Rueda del mouse: zoom centrado en el cursor (desde la película entera hasta ~0.5 s visibles).
   - Arrastrar sobre A (o con botón derecho/medio en cualquier lado): desplazar la vista.
   - **Arrastrar sobre B con botón izquierdo: cambia el offset.**
+  - Un aviso sobre cada carril lo explica hasta que se arrastra por primera vez (`"arrastrado":[true,false]` en `ajustes.json`). El de B tampoco sale con un offset distinto de 0.
   - Línea de cursor vertical que cruza ambos carriles mostrando ambos tiempos.
   - Con zoom alto (menos de ~3 s visibles) superponer la forma de onda (envolvente min/max) sobre cada espectrograma
     para precisión de milisegundos.
@@ -107,7 +108,7 @@ Crates sugeridos (versiones actuales que compilen con rustc 1.99): `eframe`/`egu
 ### Temas
 
 - `theme.rs`: una `Palette` por tema, con los colores nombrados por función. Se obtiene del tema activo con `palette(ui)`; no hay colores sueltos en la interfaz.
-- Claro al abrir, sin mirar el tema de Windows. Lo elegido va a `%LOCALAPPDATA%\mkv-offset\ajustes.json`, `{"oscuro":true,"idioma":"es"}`, escrito aparte y renombrado. Si falta, está dañado o no se puede escribir: claro y sin avisar. La barra de título sigue al tema.
+- Claro al abrir, sin mirar el tema de Windows. Lo elegido va a `%LOCALAPPDATA%\mkv-offset\ajustes.json`, `{"oscuro":true,"idioma":"es","arrastrado":[true,false]}`, escrito aparte y renombrado. Si falta, está dañado o no se puede escribir: claro y sin avisar. La barra de título sigue al tema.
 - Idioma: español o inglés (`"idioma":"es|en"`), también en la línea de comandos y en los avisos de mkvmerge (`--ui-language`). Mientras no se elija, el de Windows: español si lo está en cualquier variante; si no, inglés. Lo ya medido o avisado se guarda en los dos idiomas y cambia con él, también en `mediciones.json`.
 - Todo texto de color llega a contraste 4,5:1 sobre los fondos donde aparece (`contraste`). La letra A o B lleva en claro un recuadro del color del carril, porque detrás puede estar lo más oscuro del espectrograma.
 - Espectrograma: magma en oscuro. En claro, del color del carril (silencio) a morado casi negro (fuerte), con luminosidad siempre decreciente.

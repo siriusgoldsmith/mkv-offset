@@ -519,7 +519,9 @@ impl App {
             c.rows.clear();
             c.error.clear();
             c.agreed.clear();
-            c.output = remux::suggest(&files[0]);
+            // Completa: abierto desde una terminal, puede venir sin carpeta.
+            let a = std::path::absolute(&files[0]);
+            c.output = remux::suggest(a.as_deref().unwrap_or(&files[0]));
             let tool = c.tool.clone().flatten().unwrap_or_default();
             let (tx, rx) = mpsc::channel();
             c.load = Some(rx);

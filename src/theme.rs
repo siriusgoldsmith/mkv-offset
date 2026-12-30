@@ -284,6 +284,7 @@ mod tests {
                 }
             }
             check("botón", p.on_main, p.a);
+            check("aviso en B", p.on_main, p.b);
             // Los bloques de subtítulos van sobre el carril o sobre el espectrograma.
             for side in [p.a, p.b] {
                 for back in [p.lane, p.level(0), p.level(128), p.level(255)] {

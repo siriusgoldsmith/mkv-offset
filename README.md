@@ -6,12 +6,12 @@ Measure how far apart the audio or subtitles of two MKV files are, check it by e
 
 ![Two aligned tracks shown as spectrograms, with the measured offset below](docs/img/main.png)
 
-You have a remux with great video (**A**, the reference) and another release with the dub or subtitles you want (**B**). They rarely start at the same instant. mkv-offset finds the difference in milliseconds, lets you confirm it, and adds the tracks from B to a copy of A. **It never modifies the files you open.**
+You have a remux with great video (**A**, the main video, the source to keep) and another release with the dub or subtitles you want (**B**, the source to sync). They rarely start at the same instant. mkv-offset finds the difference in milliseconds, lets you confirm it, and adds the tracks from B to a copy of A. **It never modifies the files you open.**
 
 ## Download and run
 
 1. Download `mkv-offset.exe` (Windows) or `mkv-offset-linux-x86_64` (Linux, beta) from the [latest release](https://github.com/siriusgoldsmith/mkv-offset/releases/latest). It is a single file: there is nothing to install. On Linux, make it executable first: `chmod +x mkv-offset-linux-x86_64`.
-2. Open it, and drop A and B on the window.
+2. Open it, and drop A (the main video) and B (the file with the audio or subtitles) on the window.
 3. Click **Measure whole movie**, or **Auto-align** if B is a subtitle.
 4. Click **Create MKV…** and choose the tracks. This step needs `mkvmerge`: install [MKVToolNix](https://mkvtoolnix.download) (on Linux, the `mkvtoolnix` package of your distribution), or put `mkvmerge` next to the program. Everything else works without it.
 
@@ -77,7 +77,7 @@ The interface is in English and Spanish. It follows the language of your system 
 | **Initial analysis** | How many seconds to read when a file is opened |
 | **Analyze view**, **Analyze all** | Reads what is still pending in view, or everything |
 
-Use the wheel to zoom. Drag A to move through the movie and B to change the offset.
+**Moving around.** Drag A to move through the movie, and use the wheel to zoom in or out. Drag B to change the offset. With the right or middle button you move from either lane. The first time, a note on each lane reminds you.
 
 **Playback.** **Play** starts from the center line. **Loop section** repeats a few seconds while you adjust B, and you hear the change at once. **Listen to** chooses A, B, A on the left with B on the right, or a mix.
 

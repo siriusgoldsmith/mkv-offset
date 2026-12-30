@@ -342,25 +342,45 @@ impl Slot {
     }
     fn row(&mut self, ui: &mut Ui, i: usize, compare: bool) -> (Rect, bool, bool) {
         // A y B usan las mismas medidas: las columnas quedan alineadas.
-        const NAME: f32 = 84.;
+        const NAME: f32 = 146.;
+        const ROLE: f32 = 110.;
         const OPEN: f32 = 58.;
         const STATE: f32 = 200.;
         let old = self.sub;
         let mut change = None;
         let rect = line(ui, |ui| {
             let gap = ui.spacing().item_spacing.x;
-            let rest = (ui.available_width() - NAME - OPEN - STATE - 4. * gap).max(0.);
+            // En una ventana angosta, lo que se hace con cada archivo queda en la ayuda.
+            let wide = ui.available_width() > 1000.;
+            let role = if wide { ROLE + gap } else { 0. };
+            let rest = (ui.available_width() - NAME - role - OPEN - STATE - 4. * gap).max(0.);
             let (file, picker) = (rest * 0.4, rest * 0.6);
-            cell(ui, NAME, |ui| {
-                ui.colored_label(
-                    palette(ui).side(i),
-                    if i == 0 {
-                        t!("A   Referencia", "A   Reference")
-                    } else {
-                        t!("B   A alinear", "B   To align")
-                    },
+            let (name, role, tip) = if i == 0 {
+                (
+                    t!("A   Video principal", "A   Main video"),
+                    t!("(se conserva)", "(source to keep)"),
+                    t!(
+                        "El archivo que quieres conservar, normalmente el remux. El nuevo MKV lleva su video",
+                        "The file you want to keep, usually the remux. The new MKV gets its video"
+                    ),
                 )
+            } else {
+                (
+                    t!("B   Audio o subtítulos", "B   Audio or subtitles"),
+                    t!("(se sincroniza)", "(source to sync)"),
+                    t!(
+                        "El archivo del que sacas el doblaje o los subtítulos. Se mueve hasta calzar con A",
+                        "The file with the dub or subtitles you want. It is moved until it matches A"
+                    ),
+                )
+            };
+            let color = palette(ui).side(i);
+            cell(ui, NAME, |ui| {
+                ui.colored_label(color, name).on_hover_text(tip)
             });
+            if wide {
+                cell(ui, ROLE, |ui| ui.weak(role).on_hover_text(tip));
+            }
             if fixed(ui, OPEN, Button::new(t!("Abrir…", "Open…"))).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter(
@@ -480,9 +500,15 @@ impl Slot {
                 } else if self.job.is_some() {
                     t!("Preparando audio…", "Preparing audio…")
                 } else if i == 0 {
-                    t!("Suelta aquí la referencia A", "Drop reference A here")
+                    t!(
+                        "Suelta aquí A: el video principal, el que quieres conservar",
+                        "Drop A here: the main video, the one you want to keep"
+                    )
                 } else {
-                    t!("Suelta aquí el archivo B", "Drop file B here")
+                    t!(
+                        "Suelta aquí B: el archivo con el audio o los subtítulos que quieres pasar a A",
+                        "Drop B here: the file with the audio or subtitles you want to add to A"
+                    )
                 },
                 FontId::proportional(16.),
                 look.muted,
@@ -1016,6 +1042,34 @@ impl App {
     fn ready(&self) -> bool {
         self.slots.iter().all(|s| s.audio.is_some())
     }
+    /// Cómo moverse, sobre cada carril, hasta que se arrastra por primera vez.
+    fn draw_hints(&self, ui: &Ui, lanes: [Rect; 2]) {
+        let look = palette(ui);
+        for (i, lane) in lanes.into_iter().enumerate() {
+            let used = self.look.settings.learned[i] || i == 1 && self.offset != 0.;
+            if used || self.slots[i].duration() <= 0. {
+                continue;
+            }
+            let text = if i == 0 {
+                t!(
+                    "Arrastra para moverte por la película · Rueda para acercar o alejar",
+                    "Drag to move through the movie · Wheel to zoom in or out"
+                )
+            } else {
+                t!(
+                    "Arrastra para mover B hasta que calce con A",
+                    "Drag to move B until it matches A"
+                )
+            };
+            let paint = ui.painter_at(lane);
+            let font = FontId::proportional(14.);
+            let text = paint.layout_no_wrap(text.into(), font, look.on_main);
+            let size = text.size() + vec2(20., 8.);
+            let place = Rect::from_center_size(lane.center_bottom() - vec2(0., 20.), size);
+            paint.rect_filled(place, 4., look.side(i));
+            paint.galley(place.min + vec2(10., 4.), text, look.on_main);
+        }
+    }
     fn timeline(&mut self, ui: &mut Ui, height: f32) -> [Rect; 2] {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let mid = r.center().y;
@@ -1043,13 +1097,15 @@ impl App {
             for (i, &lane) in lanes.iter().enumerate() {
                 let resp = ui
                     .interact(lane, ui.scope_id().with(("lane", i)), Sense::drag())
-                    .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    .on_hover_cursor([CursorIcon::Grab, CursorIcon::ResizeHorizontal][i]);
                 let dx = resp.drag_delta().x as f64 * self.span / r.width() as f64;
                 if resp.dragged_by(PointerButton::Primary) && i == 1 {
                     self.offset += dx * 1000.;
-                    self.confidence = None
+                    self.confidence = None;
+                    self.look.settings.learn(1);
                 } else if resp.dragged() {
-                    self.center -= dx
+                    self.center -= dx;
+                    self.look.settings.learn(0);
                 }
             }
             if self.center != before {
@@ -1115,6 +1171,7 @@ impl App {
             paint.vline(x(head), r.y_range(), (2., look.ink));
         }
         paint.vline(r.center().x, r.y_range(), (1., look.a));
+        self.draw_hints(ui, lanes);
         if let Some(p) = cursor {
             paint.vline(p.x, r.y_range(), (1., look.ink));
             let t = left + self.span * ((p.x - r.left()) / r.width()) as f64;
@@ -1194,13 +1251,13 @@ impl App {
                 );
             } else {
                 let help = t!(
-                    "Rueda: zoom · Arrastra A: navegar · Arrastra B: ajustar",
-                    "Wheel: zoom · Drag A: navigate · Drag B: adjust"
+                    "Rueda: zoom · Arrastra A: moverte · Arrastra B: ajustar el offset",
+                    "Wheel: zoom · Drag A: move around · Drag B: adjust the offset"
                 );
                 let help = Label::new(RichText::new(help).weak()).truncate();
                 ui.add(help.show_tooltip_when_elided(false)).on_hover_text(t!(
-                    "Rueda para ampliar · Arrastra A para navegar y B para ajustar · Botón derecho o central para navegar en ambos carriles",
-                    "Wheel to zoom · Drag A to navigate and B to adjust · Right or middle button to navigate in both lanes"
+                    "Rueda para acercar o alejar · Arrastra A para moverte por la película y B para ajustar el offset · Con el botón derecho o central te mueves desde los dos carriles",
+                    "Wheel to zoom in or out · Drag A to move through the movie and B to adjust the offset · With the right or middle button you move from both lanes"
                 ));
             }
         });
@@ -1896,8 +1953,8 @@ mod tests {
     }
     // Lo que tiene que estar siempre en el mismo sitio, en cualquier estado.
     const STILL: [[&str; 2]; 45] = [
-        ["A   Referencia", "A   Reference"],
-        ["B   A alinear", "B   To align"],
+        ["A   Video principal", "A   Main video"],
+        ["B   Audio o subtítulos", "B   Audio or subtitles"],
         ["Abrir…", "Open…"],
         ["Vista", "View"],
         ["Espectrograma", "Spectrogram"],

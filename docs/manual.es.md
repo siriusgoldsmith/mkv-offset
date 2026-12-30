@@ -161,7 +161,7 @@ mkv-offset measure A.mkv 0 B.mkv 0 --at 6600
 mkv-offset measure A.mkv 0 B.mkv 0 --at 6600 --full
 ```
 
-Usa la rueda para ampliar, arrastra A para navegar y B para ajustar. Las flechas mueven 1 ms, Mayús mueve 10 ms y Ctrl un fotograma. Auto-alinear mide en el centro de la vista. Fija puntos separados para estimar la deriva. Si cambia la velocidad, el modelo es `t_A = r × t_B + d`.
+**A** es el video principal, el que se conserva. **B** es el archivo del que salen el audio o los subtítulos que se sincronizan. Arrastra A para moverte por la película y usa la rueda para acercar o alejar. Arrastra B para ajustar el offset. Con el botón derecho o central te mueves desde los dos carriles. Un aviso sobre cada carril lo recuerda hasta que lo arrastras por primera vez. Las flechas mueven 1 ms, Mayús mueve 10 ms y Ctrl un fotograma. Auto-alinear mide en el centro de la vista. Fija puntos separados para estimar la deriva. Si cambia la velocidad, el modelo es `t_A = r × t_B + d`.
 
 Para subtítulos, usa `mkvmerge --sync TID:d,o/p` con el ID del subtítulo y `r = o/p`. En audio, estirar solo las marcas de tiempo puede producir cortes. Con deriva, el panel ofrece un ejemplo que recodifica el audio elegido de B en FLAC. `atempo=1/r` conserva el tono actual. Después se aplica el inicio de pista corregido (`r × inicio_B + d`, en las mismas unidades) añadiendo silencio si es positivo o recortando si es negativo. El archivo resultante ya incluye el desfase.
 
