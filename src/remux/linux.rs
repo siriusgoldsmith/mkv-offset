@@ -364,13 +364,21 @@ pub mod tests {
 
     /// Esta misma prueba, en otro proceso al que se puede matar.
     fn child(test: &str, dir: &Dir) -> Child {
-        Command::new(env::current_exe().unwrap())
-            .args(["--exact", "--ignored", "--nocapture"])
+        let mut c = Command::new(env::current_exe().unwrap());
+        c.args(["--exact", "--ignored", "--nocapture"])
             .arg(format!("remux::sys::tests::{test}"))
             .env("MKV_OFFSET_CARPETA", &dir.0)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap()
+            .stdout(Stdio::null());
+        // Con «&» en un guion, SIGINT llega ignorada y el programa lo respeta.
+        unsafe {
+            c.pre_exec(|| {
+                for signal in [SIGTERM, SIGINT, SIGHUP] {
+                    libc::signal(signal, libc::SIG_DFL);
+                }
+                Ok(())
+            });
+        }
+        c.spawn().unwrap()
     }
     /// En ese otro proceso: crea el MKV una y otra vez hasta que lo maten.
     fn copying() {

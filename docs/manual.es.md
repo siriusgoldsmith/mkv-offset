@@ -2,7 +2,7 @@
 
 [English overview](../README.md)
 
-Medidor de sincronización para Windows. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video (la [versión portable](#versión-portable) ya los trae). Con MKVToolNix instalado también crea el MKV final. Nunca modifica los archivos que abres.
+Medidor de sincronización para Windows y Linux (beta). En Linux, `mkv-offset.exe` es `mkv-offset` y `%LOCALAPPDATA%` es `~/.local/share`. Requiere Rust 1.99.1 para compilar y `ffmpeg` y `ffprobe` en el PATH para leer audio y video (la [versión portable](#versión-portable) ya los trae). Con MKVToolNix instalado también crea el MKV final. Nunca modifica los archivos que abres.
 
 ```powershell
 cargo build --release
@@ -18,7 +18,7 @@ En `measure`, las pistas se numeran desde 0 contando solo audio. Los tiempos de 
 
 Los controles no cambian de lugar: lo que no corresponde al momento se ve desactivado, y los mensajes de la medición salen siempre en la misma línea, bajo **Centro A**. Si un texto no cabe, pasa el puntero para leerlo completo. El tamaño mínimo es 1100×680; al agrandarla crece la línea de tiempo.
 
-Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor. A su lado están la versión, que también escribe `mkv-offset --version`, y el idioma, **Español** o **English**: la primera vez se usa el de Windows, y después se recuerda igual que el tema. La línea de comandos usa el mismo idioma.
+Se abre en modo claro. El botón **Modo oscuro**, arriba a la derecha, cambia el tema, y el programa recuerda lo elegido en `%LOCALAPPDATA%\mkv-offset\ajustes.json`. Abajo a la derecha, **GitHub** abre la página del autor. A su lado están la versión, que también escribe `mkv-offset --version`, y el idioma, **Español** o **English**: la primera vez se usa el del sistema, y después se recuerda igual que el tema. La línea de comandos usa el mismo idioma.
 
 ### Reglas y reproducción
 
@@ -38,9 +38,9 @@ Durante la reproducción, el video sigue al cabezal: si el decodificador se atra
 
 Con el offset ya medido, **Crear MKV…** guarda un archivo nuevo con las pistas que elijas de A y de B, las de B ya sincronizadas. De A vienen marcados todos los audios y subtítulos: desmarca los que no quieras. El video, los capítulos y los adjuntos de A se copian siempre. Si con lo elegido no queda ningún audio, lo avisa y pide confirmarlo. De B viene marcada la pista que estás midiendo. Para cada una de B puedes cambiar el idioma y el nombre, y dejarla como predeterminada. Si agregas un subtítulo ASS, se copian también las fuentes de B.
 
-Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y en `Archivos de programa\MKVToolNix`. Si no está, el resto del programa funciona igual.
+Necesita `mkvmerge`, que viene con [MKVToolNix](https://mkvtoolnix.download). Se busca junto a `mkv-offset.exe`, en el PATH y, en Windows, en `Archivos de programa\MKVToolNix`. En Linux instala el paquete `mkvtoolnix`. Si no está, el resto del programa funciona igual.
 
-- **A y B no se tocan, y nunca se reemplaza un archivo.** Si el nombre ya existe, hay que elegir otro. Se escribe en un temporal `mkv-offset-….tmp` en la carpeta de destino, que recibe su nombre definitivo solo si todo salió bien. Al cancelar, fallar o cerrar la ventana se borra. Un corte de luz, apagar Windows a mitad de la copia o terminar el programa desde el Administrador de tareas puede dejarlo: bórralo a mano.
+- **A y B no se tocan, y nunca se reemplaza un archivo.** Si el nombre ya existe, hay que elegir otro. Se escribe en un temporal `mkv-offset-….tmp` en la carpeta de destino, que recibe su nombre definitivo solo si todo salió bien. Al cancelar, fallar o cerrar la ventana se borra. Un corte de luz, apagar el equipo a mitad de la copia o terminar el programa a la fuerza puede dejarlo: bórralo a mano.
 - **Si hay cortes no se puede crear**, porque un solo offset no sirve para toda la película.
 - **Si B va a otra velocidad** solo se agregan subtítulos, con los tiempos corregidos. El audio hay que convertirlo antes con el comando de FFmpeg que muestra el panel.
 - **Si la medición no es fiable** (sin medir, con poca confianza, ajustada a mano, distinta de los puntos fijados o con un resultado dudoso de **Medir toda la película**), lo avisa y pide confirmarlo.
@@ -190,8 +190,10 @@ Escribe un PPM P6 y devuelve JSON con el tiempo solicitado, el PTS en segundos, 
 ## Versión portable
 
 Un solo `mkv-offset.exe`, con ffmpeg y ffprobe adentro, que funciona en cualquier Windows de 64 bits sin instalar nada.
+El de Linux, `mkv-offset-linux-x86_64`, funciona en distribuciones x86 de 64 bits con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36)
+y usa `libasound2`, que casi todos los escritorios ya traen; antes de abrirlo hay que darle permiso con `chmod +x`.
 Solo requiere un driver de video con OpenGL. Para compilarla, deja `ffmpeg.exe`, `ffprobe.exe` y `FFMPEG-LICENSE.txt`
-en `dist/ffmpeg/`:
+en `dist/ffmpeg/` o, en Linux, `ffmpeg`, `ffprobe` y `FFMPEG-LICENSE.txt` en `dist/ffmpeg-linux/`:
 
 ```powershell
 cargo build --release --features portable
@@ -202,8 +204,8 @@ La primera vez comprime los tres archivos, lo que tarda unos minutos. Sin la fea
 `ffmpeg.exe` y `ffprobe.exe` se buscan en este orden:
 
 1. Junto a `mkv-offset.exe`, para poder usar otra versión.
-2. Los incluidos, si los hay. La primera vez se sacan a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` (unos 460 MB) y después
-   se reutilizan. Si ahí no se puede escribir, van a la carpeta temporal. Esa carpeta se puede borrar: se vuelve a crear.
+2. Los incluidos, si los hay. La primera vez se sacan a `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>\` (unos 460 MB; 360 MB en Linux) y después
+   se reutilizan. En Windows, si ahí no se puede escribir, van a la carpeta temporal. Esa carpeta se puede borrar: se vuelve a crear.
    Una versión con otro ffmpeg borra la anterior.
 3. En el PATH.
 

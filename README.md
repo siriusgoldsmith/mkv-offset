@@ -2,7 +2,7 @@
 
 Measure how far apart the audio or subtitles of two MKV files are, check it by eye and by ear, and create a new MKV with the synced tracks.
 
-[**Download for Windows**](https://github.com/siriusgoldsmith/mkv-offset/releases/latest) · [Resumen en español](#resumen-en-español) · [Manual completo en español](docs/manual.es.md)
+[**Download for Windows or Linux**](https://github.com/siriusgoldsmith/mkv-offset/releases/latest) · [Resumen en español](#resumen-en-español) · [Manual completo en español](docs/manual.es.md)
 
 ![Two aligned tracks shown as spectrograms, with the measured offset below](docs/img/main.png)
 
@@ -10,20 +10,20 @@ You have a remux with great video (**A**, the reference) and another release wit
 
 ## Download and run
 
-1. Download `mkv-offset.exe` from the [latest release](https://github.com/siriusgoldsmith/mkv-offset/releases/latest). It is a single file: there is nothing to install.
+1. Download `mkv-offset.exe` (Windows) or `mkv-offset-linux-x86_64` (Linux, beta) from the [latest release](https://github.com/siriusgoldsmith/mkv-offset/releases/latest). It is a single file: there is nothing to install. On Linux, make it executable first: `chmod +x mkv-offset-linux-x86_64`.
 2. Open it, and drop A and B on the window.
 3. Click **Measure whole movie**, or **Auto-align** if B is a subtitle.
-4. Click **Create MKV…** and choose the tracks. This step needs `mkvmerge`: install [MKVToolNix](https://mkvtoolnix.download), or put `mkvmerge.exe` next to the program. Everything else works without it.
+4. Click **Create MKV…** and choose the tracks. This step needs `mkvmerge`: install [MKVToolNix](https://mkvtoolnix.download) (on Linux, the `mkvtoolnix` package of your distribution), or put `mkvmerge` next to the program. Everything else works without it.
 
 The program is not code-signed, so Windows SmartScreen may warn you the first time. The release page lists its SHA-256.
 
-FFmpeg is inside the program. The first time it runs, it extracts it to `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>` (about 460 MB), which takes a few seconds. You can delete that `ffmpeg-<id>` folder; it is created again when needed. Your settings and saved measurements are next to it.
+FFmpeg is inside the program. The first time it runs, it extracts it to `%LOCALAPPDATA%\mkv-offset\ffmpeg-<id>`, or `~/.local/share/mkv-offset/ffmpeg-<id>` on Linux (about 460 MB, or 360 MB on Linux), which takes a few seconds. You can delete that `ffmpeg-<id>` folder; it is created again when needed. Your settings and saved measurements are next to it.
 
 ## Requirements
 
 | | Minimum | Recommended |
 |---|---|---|
-| **System** | Windows 10 or 11, 64-bit | Windows 11 |
+| **System** | Windows 10 or 11, 64-bit; or 64-bit x86 Linux from 2022 on, with a desktop (glibc 2.35: Ubuntu 22.04, Debian 12, Fedora 36) | Windows 11 |
 | **CPU** | Any 64-bit x86 processor | 4 cores or more, especially to play 4K video |
 | **GPU** | OpenGL 2.0 with its driver installed. Integrated graphics are enough | OpenGL 3.3 |
 | **RAM** | 4 GB | 8 GB |
@@ -32,6 +32,8 @@ FFmpeg is inside the program. The first time it runs, it extracts it to `%LOCALA
 The GPU only draws the window: audio analysis and video decoding run on the CPU, so a faster card changes nothing.
 
 Measured with two 2-hour files: about 240 MB of memory when opened, and 540 MB after analyzing all of their audio. The minimum CPU and RAM are estimates: it has been tested on one computer, with Windows 11, a Ryzen 9 5900HX and 32 GB.
+
+The Linux version is a **beta**: it passes the same tests as the Windows one, but it has only been run on Debian 13 inside Windows (WSL), not on a real Linux desktop. Reports are welcome in [Issues](https://github.com/siriusgoldsmith/mkv-offset/issues). It uses X11 or Wayland, and ALSA for sound (`libasound2`, already present on most desktops).
 
 ## What it can do
 
@@ -53,13 +55,13 @@ Measured with two 2-hour files: about 240 MB of memory when opened, and 540 MB a
 - **Be exact against voices.** Subtitles measured against A's audio land within about ±150 ms: fine-tune by ear, or compare with a subtitle from A.
 - **Promise that every result is right.** A cut in the last 12% of a movie can go unnoticed, and some dubs were mixed a few milliseconds off. Listen before you create the file.
 - **Edit or convert video**, translate or edit subtitle text, or download anything.
-- **Run on Linux or macOS.** It is built and tested only on Windows.
+- **Run on macOS**, or on ARM processors.
 
 ## The window
 
 ![The whole window in dark mode, using the waveform view with overlay](docs/img/dark.png)
 
-The interface is in English and Spanish. It follows the language of Windows the first time.
+The interface is in English and Spanish. It follows the language of your system the first time.
 
 **Files (top).** **Open…** loads A and B; you can also drop them on the window. The menu beside each name picks the track. When B is a subtitle, a second menu on A's row picks what to compare it with.
 
@@ -130,42 +132,43 @@ Offset means `t_A − t_B` on the container's timeline, the same value `mkvmerge
 .\mkv-offset.exe remux A.mkv B.mkv --offset 2500 --tracks a:0,s:1 --drop a:1 -o out.mkv
 ```
 
+On Linux, use `./mkv-offset-linux-x86_64` instead of `.\mkv-offset.exe`.
+
 Tracks count from 0 within each type: `a:0` is the first audio and `s:0` the first subtitle. In `remux`, `--tracks` adds tracks from B and `--drop` removes tracks from A. Unlike the window, `remux` does not check for cuts, how reliable your offset is, or whether any audio is left.
 
 ## Building
 
-You need Windows, [Rust](https://rustup.rs) 1.99 or later and the Visual Studio C++ build tools.
+You need [Rust](https://rustup.rs) 1.99 or later. On Windows, also the Visual Studio C++ build tools. On Linux, a C compiler, `pkg-config` and the ALSA headers: `sudo apt install build-essential pkg-config libasound2-dev` on Debian or Ubuntu.
 
 ```powershell
 git clone https://github.com/siriusgoldsmith/mkv-offset
 cd mkv-offset
 cargo build --release
-.\target\release\mkv-offset.exe
 ```
 
-This build looks for `ffmpeg.exe` and `ffprobe.exe` next to the program, then in the PATH.
+The program is `target\release\mkv-offset.exe`, or `target/release/mkv-offset` on Linux. This build looks for `ffmpeg` and `ffprobe` next to the program, then in the PATH.
 
-To get the single file with FFmpeg inside, put `ffmpeg.exe`, `ffprobe.exe` and `FFMPEG-LICENSE.txt` in `dist\ffmpeg\` and run:
+To get the single file with FFmpeg inside, put `ffmpeg.exe`, `ffprobe.exe` and `FFMPEG-LICENSE.txt` in `dist\ffmpeg\` (on Linux, `ffmpeg`, `ffprobe` and `FFMPEG-LICENSE.txt` in `dist/ffmpeg-linux/`) and run:
 
 ```powershell
 cargo build --release --features portable
 ```
 
-The first time it compresses those files, which takes a few minutes.
+The first time it compresses those files, which takes a few minutes. [linux.yml](.github/workflows/linux.yml) is the exact recipe for the published Linux file.
 
 `cargo test` runs the quick tests. The rest need sample files: [testdata/README.md](testdata/README.md) explains how to generate them.
 
 ## License
 
-mkv-offset is [MIT](LICENSE). The release also contains FFmpeg and FFprobe, which are separate programs under the GPLv3: the 9.1 "full" build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). Their source code is at [ffmpeg.org](https://ffmpeg.org/download.html) and [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), and their license is attached to each release.
+mkv-offset is [MIT](LICENSE). The release also contains FFmpeg and FFprobe, which are separate programs under the GPLv3: on Windows, the 9.1 "full" build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/); on Linux, the 9.1 GPL build from [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds). Their source code is at [ffmpeg.org](https://ffmpeg.org/download.html) and in those two projects, and their license is attached to each release.
 
 ## Resumen en español
 
 **mkv-offset** mide cuántos milisegundos hay que mover el audio o los subtítulos de un MKV (B) para que calcen con otro (A), y crea un MKV nuevo con las pistas ya sincronizadas. Nunca modifica los archivos que abres.
 
-- **Para usarlo:** descarga `mkv-offset.exe` de la [última versión](https://github.com/siriusgoldsmith/mkv-offset/releases/latest), ábrelo, suelta A y B en la ventana y pulsa **Medir toda la película** (o **Auto-alinear**, si B es un subtítulo). No hay que instalar nada. Solo **Crear MKV…** necesita MKVToolNix.
-- **Requiere:** Windows 10 u 11 de 64 bits, 4 GB de RAM (mejor 8 GB) y una gráfica con OpenGL 2.0; la integrada basta.
+- **Para usarlo:** descarga `mkv-offset.exe` (Windows) o `mkv-offset-linux-x86_64` (Linux, beta) de la [última versión](https://github.com/siriusgoldsmith/mkv-offset/releases/latest), ábrelo, suelta A y B en la ventana y pulsa **Medir toda la película** (o **Auto-alinear**, si B es un subtítulo). No hay que instalar nada; en Linux, antes dale permiso con `chmod +x`. Solo **Crear MKV…** necesita MKVToolNix.
+- **Requiere:** Windows 10 u 11 de 64 bits, o un Linux x86 de 64 bits de 2022 o posterior (glibc 2.35), 4 GB de RAM (mejor 8 GB) y una gráfica con OpenGL 2.0; la integrada basta.
 - **Puede:** comparar pistas en distintos idiomas, medir subtítulos, detectar otra velocidad o cortes distintos, y reproducir A y B juntos para comprobar.
-- **No puede:** arreglar versiones con cortes distintos, cambiar la velocidad del audio ni funcionar en Linux o macOS.
+- **No puede:** arreglar versiones con cortes distintos, cambiar la velocidad del audio ni funcionar en macOS.
 
 La interfaz también está en español. Todo lo demás está en el [manual completo](docs/manual.es.md).

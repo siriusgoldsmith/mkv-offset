@@ -32,7 +32,12 @@ pub fn prepare(pack: &Pack) -> Result<PathBuf, Say> {
 /// borrar. No se borra nunca, o dos programas podrían bloquear archivos distintos.
 fn turn(base: &Path, id: &str) -> io::Result<File> {
     fs::create_dir_all(base)?;
-    File::create(base.join(format!("ffmpeg-{id}.lock")))
+    // Sin vaciarlo: solo sirve para el bloqueo.
+    File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(base.join(format!("ffmpeg-{id}.lock")))
 }
 pub fn create(path: &Path) -> io::Result<File> {
     let file = File::create(path)?;

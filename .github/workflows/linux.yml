@@ -1,0 +1,59 @@
+# Compila el ejecutable de Linux con ffmpeg adentro. Solo lo deja como archivo adjunto
+# de la ejecución: publicarlo es un paso aparte.
+name: Linux
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  # De fin de mes: las compilaciones diarias de FFmpeg-Builds se borran a las dos semanas.
+  FFMPEG: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+  FFMPEG_SHA256: 1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
+  RUST: 1.99.1
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    # El ejecutable pide al menos la glibc de donde se compila: 2.35, de 2022.
+    container: ubuntu:22.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Herramientas
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl libasound2-dev mkvtoolnix pkg-config xz-utils
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" -c clippy
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: ffmpeg
+        run: |
+          curl -sSfL -o /tmp/ffmpeg.tar.xz "$FFMPEG"
+          echo "$FFMPEG_SHA256  /tmp/ffmpeg.tar.xz" | sha256sum -c
+          mkdir -p /tmp/ffmpeg dist/ffmpeg-linux
+          tar xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
+          cp /tmp/ffmpeg/bin/ffmpeg /tmp/ffmpeg/bin/ffprobe dist/ffmpeg-linux/
+          cp /tmp/ffmpeg/LICENSE.txt dist/ffmpeg-linux/FFMPEG-LICENSE.txt
+      - name: Pruebas
+        run: |
+          export PATH="$PWD/dist/ffmpeg-linux:$PATH"
+          cargo clippy --locked --all-targets --features portable -- -D warnings
+          cargo test --locked
+      - name: Compilar
+        run: |
+          cargo build --release --locked --features portable
+          mkdir salida
+          cp target/release/mkv-offset salida/mkv-offset-linux-x86_64
+          cd salida
+          ./mkv-offset-linux-x86_64 --version
+          sha256sum mkv-offset-linux-x86_64 | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mkv-offset-linux-x86_64
+          path: salida/
+          if-no-files-found: error
